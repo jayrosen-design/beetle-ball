@@ -1,4 +1,4 @@
-// node bot.mjs [seeds] [seconds] [skill 0..1] [where or ''] [player or pilot] - plays Level 1 without a screen and reports how the ball grows.
+// node bot.mjs [seeds] [seconds] [skill 0..1] [where or ''] [player, pilot or stroller] - plays Level 1 without a screen and reports how the ball grows.
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import describe from '../game/js/catalog.js';
@@ -9,11 +9,12 @@ import { plan, sideOf } from '../game/js/level.js';
 import { random } from '../game/js/util.js';
 import steer from '../game/js/pilot.js';
 import Player from './player.mjs';
+import stroll from './stroller.mjs';
 
-const [, , seeds = '1,2,3,4,5,6', round = 240, skill = 0.8, tell = '', who = 'player'] = process.argv;
+const [, , seeds = '1,2,3,4,5,6', round = 360, skill = 0.8, tell = '', who = 'player'] = process.argv;
 const list = describe(JSON.parse(readFileSync(new URL('../game/data/items.json', import.meta.url), 'utf8')));
 
-const marks = [30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 360].filter((m) => m <= round);
+const marks = [30, 60, 90, 120, 150, 180, 220, 260, 300, 340, 380, 420, 480].filter((m) => m <= round);
 const SUN = 6; // seconds a golden sun gives, as in main.js
 console.log('seed start'.padEnd(26), marks.map((m) => `${m}s`.padStart(6)).join(''), ' things kinds  first at 1m/barn');
 seeds.split(',').map(Number).forEach((seed) => {
@@ -27,7 +28,7 @@ seeds.split(',').map(Number).forEach((seed) => {
   field.fill(p);
   const ball = new Ball(field, land, POND, new THREE.Texture());
   ball.reset(p.start);
-  const pilot = { wait: 0, stuck: 0, dodge: 0, seed };
+  const pilot = { wait: 0, stuck: 0, dodge: 0, seed, way: p.start.face };
   const player = new Player(ball, field, p.climbs, { skill: Number(skill) });
   const row = [];
   let t = 0;
@@ -41,7 +42,7 @@ seeds.split(',').map(Number).forEach((seed) => {
   let seconds = Number(round);
   while (t < seconds && !barn) { // the barn is the goal: after it the round is won
     const a = performance.now();
-    let wish = t < 0.6 ? { x: 0, z: 0 } : (who === 'pilot' ? steer(ball, field, pilot, dt, Number(skill)) : player.steer(dt));
+    let wish = t < 0.6 ? { x: 0, z: 0 } : { player: () => player.steer(dt), pilot: () => steer(ball, field, pilot, dt, Number(skill)), stroller: () => stroll(ball, field, pilot, dt, Number(skill)) }[who]();
     if (escape) { const way = Math.floor((t - escape.t) / 1.5) * 2.4; wish = { x: Math.sin(way), z: Math.cos(way) }; }
     ball.update(dt, wish);
     field.update(dt, t, ball);

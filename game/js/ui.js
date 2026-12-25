@@ -77,18 +77,20 @@ export default class Ui {
     return s <= 10;
   }
 
-  find(kind, fresh) {
-    if (fresh) this.finds.push(kind);
+  find(kind, fresh, scale) {
+    const { name } = this.list[kind];
+    const thing = { kind, name: scale > 1.7 ? `Giant ${name.toLowerCase()}` : scale < 0.55 ? `Little ${name.toLowerCase()}` : name }; // eslint-disable-line no-nested-ternary
+    if (fresh) this.finds.push(thing);
     const now = performance.now();
     if (!fresh && now < (this.holdFind ?? 0)) return;
     if (now < (this.nextFind ?? 0)) return;
-    const shown = this.finds.length ? this.finds.pop() : kind;
-    const isNew = fresh || shown !== kind;
+    const shown = this.finds.length ? this.finds.pop() : thing;
+    const isNew = fresh || shown !== thing;
     this.finds.length = Math.min(this.finds.length, 2);
     this.nextFind = now + 260;
     this.holdFind = isNew ? now + 1100 : now;
-    this.icon($('findIcon'), shown);
-    this.put('findName', this.list[shown].name);
+    this.icon($('findIcon'), shown.kind);
+    this.put('findName', shown.name);
     $('find').className = `find show${isNew ? ' new' : ''}`;
     clearTimeout(this.findOff);
     this.findOff = setTimeout(() => $('find').classList.remove('show'), 2200);

@@ -295,7 +295,7 @@ export default class Field {
     const { items } = this;
     const D = ball.size;
     const [ex, ey, ez] = [cam.position.x, cam.position.y, cam.position.z];
-    const tiny = D / 46;
+    const tiny = D / 36;
     const least = 0.0052 / detail; // smaller than this against its distance: not worth drawing
     let drawn = 0;
     const [bx, by, bz] = [ball.x - ex, ball.y - ey, ball.z - ez];
@@ -319,13 +319,13 @@ export default class Field {
               if (f > 0.02 && f < 0.93 && side < k.flat * t.scale * 0.8 + D * 0.3 && by * f < y + (k.dims[1] / 2) * t.scale) fade = 0.24;
             }
             t.fade += (fade - t.fade) * 0.14;
-            const near = d * d < (Math.sqrt(bl) + reach * 3) ** 2 && t.need <= ball.grab && t.need > D * 0.2;
+            const near = d * d < (Math.sqrt(bl) + reach * 3) ** 2 && t.need <= ball.grab && t.need > D * 0.4; // only what is worth the way
             const close = near ? clamp(1.4 - Math.hypot(t.x - ball.x, t.z - ball.z) / reach / 1.6, 0, 1) : 0;
             t.glow += (close - t.glow) * 0.12;
             const g = t.fade < 0.97 ? -t.fade : k.id === 'golden_sun' ? 0.35 + 0.2 * Math.sin(time * 4 + t.x) : // eslint-disable-line no-nested-ternary
               t.glow * (0.75 + 0.25 * Math.sin(time * 6 + t.phase * 6));
             const far = r < d * (k.foliage ? 0.13 : 0.075) / detail ? 1 : 0;
-            const cast = shade > 0 && Math.hypot(t.x - ball.x, t.z - ball.z) < shade + r * 2.5;
+            const cast = shade > 0 && r > D * 0.05 && Math.hypot(t.x - ball.x, t.z - ball.z) < shade + r * 2.5;
             const [cr, cg, cb] = t.tint ?? [1, 1, 1];
             const sway = k.foliage ? 0.035 : SWAY[k.id] ?? 0;
             if (k.anim) items.batch(t.kind, far).add(t.m, 0, k.anim.at - k.v[0], k.v[1], k.anim.amp / k.reach, k.move === 'stay' ? t.phase + time / k.anim.beat : t.phase, cr, cg, cb, g, cast);

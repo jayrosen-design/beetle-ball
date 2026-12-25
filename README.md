@@ -34,8 +34,9 @@ Open the address it prints. The game is the `game/` folder: plain files with no 
 ## Tuning
 
 - How fast the ball rolls: `topSpeed` in `game/js/ball.js`
-- How much each thing adds: `GAIN`, and `HEAVY` for big balls, in `game/js/ball.js`
-- Length of a round, seconds for a golden sun and sizes for the stars: `ROUND`, `SUN` and `STARS` in `game/js/main.js` (`tools/bot.mjs` has its own `SUN`: change both)
+- How much each thing adds: `GAIN`, `FIT` (how much more a right-sized thing counts than a small one) and `HEAVY` for big balls, in `game/js/ball.js`
+- Size of one thing in the level: `need: [from, to]` in `game/js/level.js` gives any model a size that suits a ball of that many metres, so one model can be small, large or giant
+- Length of a round (6 minutes), seconds for a golden sun and sizes for the stars: `ROUND`, `SUN` and `STARS` in `game/js/main.js` (`tools/bot.mjs` has its own `SUN`: change both)
 - Gates: a ball rolls up a ledge of about 0.38 times its own width, so a ledge of height h suits a sign of h / 0.38
 
 Adding `?seed=5&mood=0` to the address always gives the same farm, in the same light (moods 0 to 3).
@@ -45,7 +46,8 @@ Adding `?seed=5&mood=0` to the address always gives the same farm, in the same l
 ```sh
 node tools/check.mjs 1-15              # farms 1 to 15: every kind is there, nothing is out of reach
 node tools/climbs.mjs 4                # farm 4: every way up works from the size on its sign, not much before, and no spot holds a small ball
-node tools/bot.mjs 1,2,3 240 0.8       # plays whole rounds without a screen: seeds, seconds, skill 0 to 1 (add `"" pilot` for a simpler player)
+node tools/places.mjs                  # counts what lies at each place: enough things for the ball that arrives there, and for the next size up
+node tools/bot.mjs 1,2,3 360 0.8       # plays whole rounds without a screen: seeds, seconds, skill 0 to 1 (add `"" pilot` for a simpler player, `"" stroller` for a careless one)
 node tools/hold.mjs                    # holds one direction for 10 s from many places: speed each second, and what stops the ball
 node tools/thumb.mjs                   # real touches in a browser: a still thumb keeps the ball at full speed
 node tools/flow.mjs <folder>           # touch, keys, pause, results, collection; saves pictures

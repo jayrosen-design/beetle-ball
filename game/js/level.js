@@ -25,6 +25,13 @@ const HANDS = ['tennis_ball', 'tomato', 'plant_label', 'seed_packet', 'baseball'
 const SMALL = ['toadstool', 'corn_cob', 'garden_glove', 'eggplant', 'carrot', 'flower_pot', 'cabbage', 'trowel', 'hand_fork', 'frisbee', 'storybook', 'birdhouse', 'soda_can', 'twine', 'honey_jar', 'mouse', 'mole', 'leopard_frog', 'box_turtle', 'goldfinch', 'bluebird', 'robin', 'squirrel', 'pansy', 'marigold', 'daisy'];
 const MIDDLE = ['soccer_ball', 'basketball', 'rain_boot', 'lantern', 'bucket', 'watering_can', 'pumpkin', 'watermelon', 'straw_hat', 'garden_gnome', 'pinwheel', 'potted_geranium', 'picnic_basket', 'wooden_crate', 'garden_hose', 'rabbit', 'pigeon', 'blue_jay', 'cat', 'hen', 'skunk', 'armadillo'];
 const FLOWERS = ['daisy', 'daisy', 'tulip', 'tulip', 'pansy', 'pansy', 'marigold', 'marigold', 'poppy', 'rose', 'bluebell', 'lavender'];
+// the same models in many sizes: what grows, stands or lies about in small, large and giant
+const CROPS = ['pumpkin', 'pumpkin', 'watermelon', 'cabbage', 'tomato', 'eggplant', 'corn_cob', 'carrot', 'radish'];
+const POTS = ['flower_pot', 'potted_geranium', 'watering_can', 'garden_gnome', 'birdhouse', 'lantern', 'toadstool', 'picnic_basket', 'teapot', 'bucket', 'beehive'];
+const TOYS = ['soccer_ball', 'basketball', 'rubber_duck', 'toy_drum', 'pinwheel', 'toy_car', 'yo_yo', 'tennis_ball'];
+const STORES = ['barrel', 'barrel', 'wooden_crate', 'wooden_crate', 'milk_can', 'feed_sack', 'apple_basket', 'hay_bale', 'hay_bale', 'bucket'];
+const BUSHES = ['fern', 'beautyberry', 'palmetto', 'muhly', 'prickly_pear', 'beach_sunflower', 'cattail'];
+const YOUNG = ['apple_tree', 'orange_tree', 'blossom_tree', 'poplar', 'maple', 'magnolia', 'pine', 'palm'];
 const HUES = [[1, 1, 1], [1.12, 0.86, 0.7], [0.92, 0.82, 1.2], [1.1, 1.02, 0.7], [1.05, 0.75, 0.92]];
 
 export function plan(kinds, land, seed) {
@@ -57,13 +64,17 @@ export function plan(kinds, land, seed) {
   const into = (d, x, z) => { const [c, s] = [Math.cos(d.rot), Math.sin(d.rot)]; const [a, b] = [x - d.x, z - d.z]; return [a * c - b * s, a * s + b * c]; };
   const from = (d, a, b) => { const [c, s] = [Math.cos(d.rot), Math.sin(d.rot)]; return [d.x + a * c + b * s, d.z - a * s + b * c]; };
 
+  /** need: [from, to] picks a size instead of a scale, by the ball that can take it. */
+  const sized = (id, { need, ...o }) => (need ? { ...o, exact: true, scale: (need[0] * (need[1] / need[0]) ** R()) / kinds[byId[id]].need } : o);
+
   /**
    * Puts one thing down. on: the thing that carries it (under: look for its top below this height above its foot). frame: beside that thing, on the ground.
    * y: height above what it stands on. level: height above sea instead. plug: stands firm until it can be picked up.
    */
-  const put = (id, x, z, o = {}) => {
+  const put = (id, x, z, how = {}) => {
     const kind = byId[id];
     if (kind === undefined) throw new Error(`no item called ${id}`);
+    const o = sized(id, how);
     const k = kinds[kind];
     const own = o.scale ?? 1;
     const it = {
@@ -95,10 +106,11 @@ export function plan(kinds, land, seed) {
   };
 
   /** Puts it down if there is room, the ground is dry and not too steep, and it is not where the ball starts. */
-  const tryPut = (id, x, z, o = {}) => {
+  const tryPut = (id, x, z, how = {}) => {
     const k = kinds[byId[id]];
+    const o = sized(id, how);
     const r = k.flat * (o.scale ?? 1);
-    const reach = k.prints.length === 1 && k.prints[0].length === 3 ? k.prints[0][2] * (o.scale ?? 1) : r;
+    const reach = k.prints.length === 1 && k.prints[0].length === 3 ? Math.max(k.prints[0][2] * (o.scale ?? 1), how.need ? r * 0.75 : 0) : r; // the crown of a young tree hangs low
     if ((o.on ? kinds[o.on.kind].id : undefined) === start.on && Math.hypot(x - start.x, z - start.z) < r + 0.09) return null;
     if (Math.hypot(x, z) > EDGE - 1 || !free(x, z, reach * (o.space ?? 1), o.on ?? null)) return null;
     if (o.on) { if (topAt(kinds[o.on.kind].parts, { ...o.on, y: 0 }, x, z, o.under ?? Infinity) === null) return null; } else if (!o.frame) {
@@ -120,6 +132,19 @@ export function plan(kinds, land, seed) {
       }
     }
   };
+  /** Drops n things around the garden, between two distances from the middle of the farm. */
+  const roam = (ids, n, r0, r1, o) => {
+    for (let i = 0; i < n; i += 1) {
+      for (let t = 0; t < 10; t += 1) {
+        const a = R() * TAU;
+        const d = Math.sqrt(R.range(r0 * r0, r1 * r1));
+        const [x, z] = [Math.sin(a) * d, Math.cos(a) * d];
+        if (!maze(x, z, 1) && (Math.abs(x) > 15.5 || Math.abs(z) > 14.5) && tryPut(R.pick(ids), x, z, { ...o, tint: hue() })) break;
+      }
+    }
+  };
+  /** In or near the corn. */
+  const maze = (x, z, by) => x > 29 - by && x < 51.5 + by && z > 26.5 - by && z < 44 + by;
   const ring = (id, n, x, z, r, o = {}) => { for (let i = 0; i < n; i += 1) { const a = (i / n) * TAU + (o.turn ?? 0); tryPut(Array.isArray(id) ? R.pick(id) : id, x + Math.sin(a) * r, z + Math.cos(a) * r, { rot: a + (o.out ? 0 : Math.PI), space: 0.5, ...o }); } };
   /** Things in a line from one spot to another. */
   const row = (id, n, [x0, z0], [x1, z1], o = {}) => { for (let i = 0; i < n; i += 1) { const t = n > 1 ? i / (n - 1) : 0.5; tryPut(Array.isArray(id) ? id[i % id.length] : id, lerp(x0, x1, t), lerp(z0, z1, t), { space: 0.5, ...o }); } };
@@ -165,15 +190,16 @@ export function plan(kinds, land, seed) {
   const hue = () => R.pick(HUES);
   /** A way up. size: the ball it takes, most: the widest that fits, points: [x, z] from the foot to the top. */
   const climb = (name, size, most, points, frame = null) => climbs.push({ name, size, most, frame, points: frame ? points.map(([x, z]) => into(frame, x, z)) : points });
-  /** A way over open ground: nothing gets scattered on it. */
-  const path = (name, most, points, r) => {
-    climb(name, 0, most, points);
+  /** Nothing gets scattered along this line. */
+  const clear = (points, r) => {
     points.slice(1).forEach(([bx, bz], i) => {
       const [ax, az] = points[i];
       const n = Math.ceil(Math.hypot(bx - ax, bz - az) / r);
-      for (let k = 0; k < n; k += 1) keep(ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n, r);
+      for (let k = 0; k <= n; k += 1) keep(ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n, r);
     });
   };
+  /** A way over open ground. */
+  const path = (name, most, points, r) => { climb(name, 0, most, points); clear(points, r); };
   /** The turn of a thing whose long side follows a line. */
   const facing = (dx, dz) => Math.atan2(dx, dz) + Math.PI / 2;
 
@@ -191,8 +217,10 @@ export function plan(kinds, land, seed) {
   keep(-6.5, -6.5, 0.4); // where the plank from the snail hill lands
   path('the barn hill', 0, [[-22, -47], [-20, -56], [-13.6, -60.5]], 1);
   path('the drive to the barn', 12, [[-2, -35], [-2, -47]], 1.6);
-  path('the south hill', 5, [[4, 33], [7, 42], [9.4, 48.8]], 1);
+  path('the south hill', 5, [[4, 33], [7, 42], [9.4, 48.8]], 2.2);
   path('the island', 5, [[POND.x - 8, POND.z + 10], [POND.x - 3.6, POND.z + 4.8], [POND.x - 0.9, POND.z + 1]], 0.7);
+  clear([[POND.x - 8, POND.z + 10], [POND.x - 5, POND.z + 6.4]], 2.4);
+  keep(POND.x - 8, POND.z + 10, 4);
 
   // ==== the garden inside the picket fence ====
   const G = 13.4;
@@ -226,6 +254,7 @@ export function plan(kinds, land, seed) {
     board('long_plank', [-4.75, -2.8, SNAIL.h - 0.012], [-6.0, -5.3, 1.262], { over: 0.05 });
     climb('the snail hill', 0, 0.6, Array.from({ length: 17 }, (_, i) => { const p = winding(SNAIL, i / 16); return [p.x, p.z]; }));
     climb('the greenhouse terrace', 0, 0.3, [[SNAIL.x, SNAIL.z - 0.2], [-4.6, -2.5], [-5.4, -4.1], [-6.0, -5.35], [-6.6, -6.6]]);
+    clear(Array.from({ length: 17 }, (_, i) => { const p = winding(SNAIL, i / 16); return [p.x, p.z]; }), 0.3);
     const foot = winding(SNAIL, 0.03);
     trail('ladybug', 12, foot.x + 0.7, foot.z + 0.4, foot.a + 1.1, { gap: 7 });
   }
@@ -252,7 +281,11 @@ export function plan(kinds, land, seed) {
     const bench = put('long_bench', -9.8, 2.35, { rot: 0 });
     board('plank', [-8.68, 2.35, 0.43], [-7.3, 2.5]);
     row(['cookie', 'cherry', 'strawberry', 'lemon', 'toy_car', 'gumdrop'], 13, [-10.8, 2.35], [-8.85, 2.35], { on: bench });
-    scatter(BITS, 20, [-9.8, 1.2, 1.2, 0.5], { box: true }); // what fell under it
+    scatter(HANDFULS, 12, [-9.8, 1.2, 1.35, 0.55], { ...top, box: true });
+    // what fell off: enough for a ball that did the same
+    scatter(BITS, 26, [-9.8, 1.2, 1.5, 0.6], { box: true });
+    scatter([...HANDFULS, ...BITS], 46, [-9.7, 1.4, 2.9, 2.2]);
+    scatter(HANDS, 18, [-9.7, 1.4, 3.2, 2.6]);
     put('garden_chair', -10.6, -0.35, { rot: 0.1 });
     put('garden_chair', -9.1, -0.45, { rot: -0.2 });
     put('garden_umbrella', -11.9, 0.2, {});
@@ -276,9 +309,10 @@ export function plan(kinds, land, seed) {
     sun(x + 0.5, z - 0.3, 0.5, { rot: 2.2 });
     scatter('lily_pad', 6, [x, z, 1.7], { wet: true, scale: 0.7 });
     scatter(['rubber_duck', 'rubber_duck', 'toy_boat'], 5, [x, z, 1.7], { wet: true });
-    for (let i = 0; i < 16; i += 1) { const a = i * 0.39 + R.range(-0.1, 0.1); tryPut(R.pick(['rock', 'rock', 'rock', 'iris', 'pickerelweed', 'cattail']), x + Math.sin(a) * 2.6, z + Math.cos(a) * 2.6, { space: 0.5 }); }
+    for (let i = 0; i < 16; i += 2) { const a = i * 0.39 + R.range(-0.1, 0.1); tryPut(R.pick(['rock', 'rock', 'rock', 'iris', 'pickerelweed', 'cattail']), x + Math.sin(a) * 2.6, z + Math.cos(a) * 2.6, { space: 0.5 }); }
     ring(['leopard_frog', 'toad', 'treefrog', 'box_turtle', 'dragonfly', 'snail'].filter((i) => byId[i] !== undefined), 12, x, z, 3.1, { turn: 0.2 });
     scatter(['mushroom', 'toadstool', 'clover', 'dragonfly', 'pebble', 'treefrog', 'anole'], 34, [x, z, 4.2]);
+    keep(x, z, 3); // the bank stays easy to roll up
     put('bench', x - 3.4, z + 1.4, { rot: 1.9 });
     put('topiary', -12.3, 11.3, {});
   }
@@ -297,7 +331,8 @@ export function plan(kinds, land, seed) {
     put('pinwheel', x + 2.1, z - 1.4);
     row(['dice', 'marble'], 12, [x - 2.5, z - 0.1], [x - 2.0, z + 1.7]);
     scatter(['crayon', 'crayon', 'yo_yo', 'tennis_ball', 'baseball', 'golf_ball', 'twine'], 20, [x - 2.7, z + 0.2, 1.0, 1.8]);
-    row(['soccer_ball', 'basketball'], 5, [9.3, 10.9], [11.0, 11.4]);
+    row(['soccer_ball', 'basketball'], 4, [9.3, 10.9], [11.0, 11.4]);
+    [[4.0, 11.4, 0.42], [9.7, 9.0, 0.62], [12.2, 9.9, 0.95]].forEach(([a, b, need]) => put(R.pick(['basketball', 'soccer_ball', 'rubber_duck', 'yo_yo']), a, b, { need: [need, need * 1.2], tint: hue() }));
     if (R.chance(0.5)) put('kite', 11.6, 11.2, { rot: 2.4 });
   }
 
@@ -326,7 +361,7 @@ export function plan(kinds, land, seed) {
     put('watering_can', 9.2, 5.6);
     put('scarecrow', 11.9, 1.4, { rot: -1.3 });
     put('wheelbarrow', 12.1, 5.4, { rot: 2.6 });
-    scatter(['pumpkin', 'pumpkin', 'watermelon', 'melon', 'cabbage'].filter((i) => byId[i] !== undefined), 6, [12.1, 8.0, 0.8, 1.2]);
+    scatter(CROPS, 6, [12.1, 8.0, 0.8, 1.2], { need: [0.25, 0.7] });
     put('rooster', 11.8, -1.2, { rot: 2 });
   }
 
@@ -343,11 +378,13 @@ export function plan(kinds, land, seed) {
     sign(50, 2.45, -5.95, 0.25);
     climb('the stone steps', 0.5, 1.4, [[3.7, -5.0], [3.7, -6.7], [3.7, -7.6], [3.7, -8.9]]);
     climb('the garden steps', 0.5, 1.4, [[9.25, -4.6], [9.3, -6.7], [9.3, -7.6], [9.3, -9.2]]);
+    [3.7, 9.3].forEach((x) => { clear([[x, -5.2], [x, -5.8]], 0.7); clear([[x, -7.6], [x, -8.2]], 0.6); });
     put('rose_arch', 3.7, -8.0, { rot: 0 });
     // the grass path along the fence begins with a kerb
     put('sleeper', 12.3, -2.7, { rot: 0, y: -0.092 });
     sign(20, 12.95, -2.15, -0.5);
     climb('the grass path', 0.2, 1.1, [[12.2, -1.9], [12.2, -3.1], [12.2, -5.2], [12.2, -7.5], [11.8, -10.2]]);
+    clear([[12.2, -1.6], [12.2, -7.5], [11.8, -10.4]], 0.5);
     [[-4.3, 0.09], [-6.25, 0.32]].forEach(([z, y]) => put('sleeper', 11.38, z, { rot: Math.PI / 2, y }));
     row(['marble', 'acorn', 'lemon', 'apple'], 14, [12.25, -3.4], [12.25, -7.2]);
     const tint = hue();
@@ -363,9 +400,12 @@ export function plan(kinds, land, seed) {
     put('bench', 10.2, -11.4, { rot: 0 });
     put('garden_gnome', 8.4, -11.3, { rot: 0 });
     sun(12.1, -10.6, 0.8, { rot: -0.6 });
-    scatter(['tennis_ball', 'apple', 'cupcake', 'teacup', 'lemon', 'monarch', 'swallowtail', 'hummingbird', 'tomato', 'egg'], 46, [3.4, -10.8, 8.4, 1.3], { box: true });
-    scatter(SMALL, 34, [3.4, -10.6, 8.6, 1.5], { box: true });
-    scatter(['basketball', 'soccer_ball', 'straw_hat', 'teapot', 'lantern', 'rabbit', 'pigeon', 'watering_can', 'bucket', 'garden_gnome', 'lawn_flamingo'], 16, [3.4, -10.4, 8.6, 1.7], { box: true });
+    clear([[8, -7.4], [8, -8.6]], 0.6); // where the planks from the beds arrive
+    // worth the climb: things for a ball of half a metre, and what it grows for next
+    scatter(['garden_gnome', 'flower_pot', 'birdhouse', 'beehive', 'pumpkin', 'lawn_flamingo'], 7, [3.4, -10.6, 8.4, 1.4], { box: true, need: [0.62, 1.15], tint: hue() });
+    scatter([...POTS, 'lawn_flamingo', 'rabbit', 'straw_hat', 'basketball'], 24, [3.4, -10.4, 8.6, 1.7], { box: true, need: [0.24, 0.52], tint: hue() });
+    scatter(['apple', 'cupcake', 'teacup', 'monarch', 'swallowtail', 'hummingbird', 'tomato'], 18, [3.4, -10.8, 8.4, 1.3], { box: true });
+    scatter(SMALL, 18, [3.4, -10.6, 8.6, 1.5], { box: true });
   }
 
   // -- the greenhouse terrace, higher still: over the snail hill's plank, from the roses, or up the slide --
@@ -379,14 +419,17 @@ export function plan(kinds, land, seed) {
     board('long_plank', [-6.42, -7.72, 0.862 + 1.25], [-7.6, -5.65], { lip: 0.072 });
     sign(20, -8.25, -5.7, 0.2);
     climb('the potting bench', 0.2, 0.4, [[-7.9, -5.1], [-7.6, -5.65], [-6.45, -7.68], [-6.42, -8.2], [-6.38, -9.1]]);
+    clear([[-7.9, -5.1], [-7.6, -5.65], [-6.45, -7.68]], 0.35);
+    clear([[-6.35, -7.8], [-6.35, -9.4]], 0.85);
     sun(-6.3, -9.25, 0.62, { on: bench, under: 1.0, rot: -1.5 });
     row(['flower_pot', 'seed_packet', 'jam_jar', 'trowel', 'twine'], 7, [-6.5, -9.0], [-6.5, -7.95], { on: bench, under: 1.0 });
     scatter(['acorn', 'seed_packet', 'plant_label', 'key', 'marble', 'gumdrop'], 14, [-6.4, -8.6, 0.25, 0.8], { on: bench, under: 1.0, box: true });
     row(['flower_pot', 'flower_pot', 'potted_geranium'], 9, [-8.9, -12.0], [-8.9, -7.4], { space: 0.7 });
-    scatter(['flower_pot', 'potted_geranium', 'trowel', 'hand_fork', 'garden_glove', 'seed_packet', 'twine', 'watering_can', 'bucket', 'rain_boot', 'rain_boot', 'lantern'], 24, [-7.6, -9.4, 1.2, 3.6], { box: true });
-    scatter(['plant_label', 'seed_packet', 'tomato', 'lemon', 'radish', 'toad', 'mantis', 'monarch'], 34, [-8.6, -9.0, 2.4, 3.6], { box: true });
-    put('rake', -9.35, -7.0, { rot: 0.2 });
     scatter(['shovel', 'garden_hose', 'wheelbarrow'], 3, [-7.8, -9.4, 1.4, 3], { box: true });
+    scatter(['flower_pot', 'flower_pot', 'watering_can', 'potted_geranium', 'pumpkin', 'beehive'], 9, [-8.4, -8.8, 3.2, 3.4], { box: true, need: [0.42, 0.95], tint: hue() });
+    scatter(['flower_pot', 'potted_geranium', 'watering_can', 'bucket', 'rain_boot', 'lantern', 'cabbage', 'tomato'], 20, [-8.0, -9.2, 2.6, 3.6], { box: true, need: [0.17, 0.36] });
+    scatter(['plant_label', 'seed_packet', 'trowel', 'hand_fork', 'garden_glove', 'twine', 'lemon', 'toad', 'monarch'], 22, [-8.6, -9.0, 2.4, 3.6], { box: true });
+    put('rake', -9.35, -7.0, { rot: 0.2 });
     row(['pumpkin', 'pumpkin', 'watermelon'], 4, [-4.6, -12.9], [-2.4, -12.9], {});
   }
 
@@ -396,17 +439,19 @@ export function plan(kinds, land, seed) {
   ring(['mushroom', 'acorn', 'clover'], 18, 4.6, 5.2, 0.9);
   const near = high ? { x: -6.6, z: 2.2 } : start;
   scatter([...BITS, ...BITS, ...CRUMBS], 54, [near.x, near.z, 1.9], { space: 1.1 });
-  scatter([...HANDFULS, ...BITS], 80, [near.x * 0.95, near.z * 0.95, 3.0], { space: 1.1 });
-  scatter([...HANDS, ...HANDFULS], 130, [near.x * 0.8, near.z * 0.8, 5.2], { space: 1.1 });
+  scatter([...HANDFULS, ...BITS], 64, [near.x * 0.95, near.z * 0.95, 3.0], { space: 1.1 });
+  scatter([...HANDS, ...HANDFULS], 84, [near.x * 0.8, near.z * 0.8, 5.2], { space: 1.1 });
   // heaps, each of one mind, instead of an even spread
   const HEAPS = [
     [['tennis_ball', 'baseball', 'golf_ball'], 12], [['apple', 'lemon', 'tomato'], 13], [['egg', 'chick', 'chick'], 11], [['toadstool', 'mushroom'], 15], [['carrot', 'radish', 'mole'], 11], [['flower_pot', 'trowel', 'garden_glove'], 9], [['cookie', 'donut', 'cupcake', 'mouse'], 13], [['clover', 'ladybug', 'bumble_bee', 'grasshopper'], 20], [['corn_cob', 'eggplant', 'cabbage'], 9], [['soda_can', 'bottle_cap', 'frisbee'], 12], [['birdhouse', 'robin', 'goldfinch', 'bluebird', 'cardinal'], 9], [['acorn', 'squirrel', 'leaf'], 15], [['storybook', 'crayon', 'crayon', 'key'], 12], [['pansy', 'marigold', 'daisy', 'sulphur'], 13],
   ];
   const heaps = R.shuffle(HEAPS);
-  [[-1.4, 2.2], [-1.6, 7.4], [1.6, 8.7], [-2.6, 10.6], [6.4, -5.0], [1.2, -5.2], [-0.4, -3.9], [-11.6, 5.0], [-7.0, -0.9], [-11.6, -2.6], [3.6, 10.9], [6.6, 7.0], [11.8, 3.4], [-12.2, 8.0]].forEach(([x, z], i) => { const [ids, n] = heaps[i % heaps.length]; scatter(ids, Math.round(n * 1.5), [x + R.range(-0.3, 0.3), z + R.range(-0.3, 0.3), 1.15], { close: true }); });
+  [[-1.4, 2.2], [-1.6, 7.4], [1.6, 8.7], [-2.6, 10.6], [6.4, -5.0], [1.2, -5.2], [-0.4, -3.9], [-11.6, 5.0], [-7.0, -0.9], [-11.6, -2.6], [3.6, 10.9], [6.6, 7.0], [11.8, 3.4], [-12.2, 8.0]].forEach(([x, z], i) => { const [ids, n] = heaps[i % heaps.length]; scatter(ids, n, [x + R.range(-0.3, 0.3), z + R.range(-0.3, 0.3), 1.15], { close: true }); });
   for (let i = 0; i < 7; i += 1) { const [x, z] = R.pick([[-1.2, 0.2], [2, 6.4], [-2, 9], [6.2, 4], [-7.5, 3.6], [0.2, -5.6], [3.5, -4.4]]); trail(R.pick(['acorn', 'strawberry', 'cookie', 'egg', 'golf_ball', 'lemon', 'toy_car', 'tomato', 'apple', 'donut']), 9, x, z, R() * TAU); }
-  scatter(SMALL, 80, [0, 0.8, 12.4], { tint: hue() });
-  scatter(MIDDLE, 62, [0, 1.8, 12.3, 10]);
+  scatter([...POTS, ...CROPS, ...TOYS, 'barrel', 'topiary'], 26, [0, 0.8, 12.6, 11.6], { need: [0.5, 1.2] });
+  scatter([...POTS, ...CROPS, ...TOYS], 46, [0, 0.8, 12.6, 11.6], { need: [0.22, 0.52] });
+  scatter(SMALL, 56, [0, 0.8, 12.4], { tint: hue() });
+  scatter(MIDDLE, 48, [0, 1.8, 12.3, 10]);
   scatter(FLOWERS, 26, [0, 11.7, 12, 0.4], { box: true, tint: hue() });
   scatter(['cat', 'dog'], 2, [0, 3, 9]);
   put('rose_arch', 0, 12.4, { rot: 0 });
@@ -431,13 +476,13 @@ export function plan(kinds, land, seed) {
     climb('the treehouse', 1, 1.25, [[fx, fz + 2], [fx, fz], [fx, T.z - 1.6], [fx, T.z - 2.6], [T.x + 2, T.z - 2.65], [T.x - 2, T.z - 2.65], [T.x - 3, T.z - 2.5], [T.x - 2.9, T.z - 1.4], [T.x - 1.6, T.z - 0.4], [T.x - 1.5, T.z + 1.8]], house);
     const deck = { on: house, under: 3.2 };
     sun(T.x - 1.5, T.z + 1.9, 1.5, { ...deck, rot: 0.6 });
-    [['lantern', -1.9, -0.2], ['storybook', -0.9, 1.6], ['banjo', -1.7, 0.9], ['basketball', 0.1, -1.4], ['picnic_basket', 1.9, -1.2], ['lantern', 1.0, -1.6], ['toy_drum', -0.7, 2.1]].forEach(([id, x, z]) => put(id, T.x + x, T.z + z, deck));
-    row(['soccer_ball', 'pumpkin', 'soda_can', 'lantern'], 5, [T.x + 3, T.z + 1.8], [T.x + 3, T.z - 1.4], { on: house, under: 1.9 });
-    row(['rain_boot', 'watermelon', 'owl'], 5, [T.x + 1.7, T.z - 2.67], [T.x - 1.9, T.z - 2.67], { on: house, under: 3.2 });
+    [['lantern', -1.9, -0.2, 0.62], ['wooden_crate', -0.6, 1.5, 0.85], ['banjo', -1.7, 0.9, 0.7], ['basketball', 0.1, -1.4, 0.72], ['picnic_basket', 1.9, -1.2, 0.8], ['lantern', 1.0, -1.6, 0.66], ['toy_drum', -0.7, 2.3, 0.6]].forEach(([id, x, z, need]) => put(id, T.x + x, T.z + z, { ...deck, need: [need, need * 1.1] }));
+    row(['soccer_ball', 'pumpkin', 'bucket', 'lantern'], 4, [T.x + 3, T.z + 1.8], [T.x + 3, T.z - 1.4], { on: house, under: 1.9, need: [0.32, 0.5] });
+    row(['rain_boot', 'watermelon', 'owl'], 4, [T.x + 1.7, T.z - 2.67], [T.x - 1.9, T.z - 2.67], { on: house, under: 3.2, need: [0.46, 0.62] });
     put('hay_bale', T.x - 3, T.z - 2.3, { on: house, under: 3.2, rot: 0.1, scale: 0.8 });
     put('tire_swing', T.x - 4.3, T.z - 0.4, { rot: 1.2 });
     scatter(['acorn', 'leaf', 'squirrel', 'mushroom', 'pie', 'toadstool', 'owl'], 26, [T.x, T.z, 4.4]);
-    scatter(['wooden_crate', 'barrel', 'bucket', 'bicycle', 'garden_chair', 'cooler'], 9, [T.x + 1, T.z + 1, 5.6]);
+    scatter(['wooden_crate', 'barrel', 'pumpkin', 'toadstool', 'bicycle', 'garden_chair', 'cooler', 'basketball'], 18, [T.x + 1, T.z + 1, 6.6], { need: [0.4, 1.15] });
   }
 
   // -- along the lane: a wall to balance on, the farm stand, the truck with its tailgate down --
@@ -453,7 +498,10 @@ export function plan(kinds, land, seed) {
     put('farm_stand', 6.4, 20.6, { rot: 0 });
     put('egg_sign', 3.2, 21.6, { rot: 0.1 });
     row(['pumpkin', 'pumpkin', 'watermelon', 'apple_basket'], 9, [4.6, 22.4], [9.6, 22.6], { space: 0.6 });
-    scatter(['egg', 'tomato', 'lemon', 'apple', 'corn_cob', 'cabbage', 'honey_jar', 'jam_jar'], 34, [6.4, 21.4, 3.4, 1.4]);
+    scatter(['egg', 'tomato', 'lemon', 'apple', 'corn_cob', 'cabbage', 'honey_jar', 'jam_jar'], 22, [6.4, 21.4, 3.4, 1.4]);
+    // the prize vegetables, each larger than the one before
+    [0.36, 0.5, 0.7, 0.95, 1.3, 1.8].forEach((need, i) => tryPut(R.pick(CROPS), 11.2 + i * 1.15 + need * 0.5, 21.4 + i * 0.12, { need: [need, need * 1.1], space: 0.8 }));
+    tryPut('trophy', 18.9, 19.9, { need: [0.44, 0.46] });
     const truck = put('pickup', 15.4, 27.4, { rot: 1.3 });
     const back = from(truck, 0, -2.45);
     const foot = from(truck, 0, -6.2);
@@ -464,7 +512,7 @@ export function plan(kinds, land, seed) {
     const load = { on: truck, under: 0.9 };
     [['milk_can', -0.5, -1.0], ['milk_can', 0.5, -1.1], ['wooden_crate', 0.45, -0.45], ['apple_basket', -0.4, -1.65], ['watermelon', 0.45, -1.7]].forEach(([id, a, b]) => put(id, ...from(truck, a, b), load));
     sun(...from(truck, 0.02, -0.98), 1.0, { ...load, rot: 1.3 + Math.PI });
-    scatter(['mailbox', 'bicycle', 'barrel', 'wooden_crate', 'apple_basket', 'pumpkin', 'milk_can'], 14, [-2, 26.5, 15, 2.6]);
+    scatter(['mailbox', 'bicycle', 'barrel', 'wooden_crate', 'apple_basket', 'pumpkin', 'milk_can'], 18, [-2, 26.5, 15, 2.6], { need: [0.4, 1.4] });
     fence('rail_fence', [20, 21.5], [32, 18.8], { gaps: [2] });
     scatter(['hen', 'crow', 'cat', 'rabbit', 'pigeon'], 9, [4, 24, 14, 4]);
   }
@@ -477,7 +525,7 @@ export function plan(kinds, land, seed) {
     scatter('rooster', 2, [C.x, C.z, 5]);
     scatter('chick', 12, [C.x, C.z, 6]);
     scatter('egg', 14, [C.x, C.z, 5]);
-    scatter(['feed_sack', 'feed_sack', 'apple_basket', 'bucket', 'wooden_crate', 'milk_can', 'hay_bale'], 10, [C.x, C.z, 6.8]);
+    scatter(STORES, 16, [C.x, C.z, 6.8], { need: [0.4, 1.5] });
     fence('rail_fence', [C.x - 8, C.z + 7.4], [C.x + 8, C.z + 7.4], { gaps: [2, 3] });
     fence('rail_fence', [C.x - 8, C.z - 5], [C.x - 8, C.z + 7.4], { gaps: [3] });
     scatter('turkey', 3, [C.x + 1, C.z + 11, 3]);
@@ -490,7 +538,7 @@ export function plan(kinds, land, seed) {
     [-1, 1].forEach((s) => { fence('rail_fence', [s * 3.05, -17.4], [s * 3.05, -27], { scale: w }); put('hedge', s * 2.7, -17.6, { rot: 0, scale: 1.35, r: 0.5 }); });
     sign(150, 3.9, -16.2, 0.2);
     climb('the farm gate', 1.5, 4, [[0, -14.6], [0, -17.6], [0, -22], [0, -29], [0, -33]]);
-    row(['pumpkin', 'milk_can', 'hay_bale'], 5, [-1.2, -20], [1.2, -26]);
+    row(['pumpkin', 'barrel', 'hay_bale'], 5, [-1.2, -20], [1.2, -26], { need: [0.8, 1.35] });
     trail('soccer_ball', 6, 0.4, -13.4, Math.PI, { gap: 2.2 });
     scatter(['hedge', 'topiary', 'birdbath', 'lawn_flamingo', 'lawn_flamingo'], 8, [-9, -18.5, 5, 2.4]);
     scatter([...HANDS, 'soda_can', 'flower_pot', 'toadstool', 'basketball', 'rabbit'], 22, [8.5, -18, 5, 3]);
@@ -501,13 +549,16 @@ export function plan(kinds, land, seed) {
     for (let x = -24; x < 30; x += 2.15) if (Math.abs(x) > 3.6 && R.chance(0.82)) put('stone_wall', x, yardEdge(x) - 0.55, { rot: facing(1, yardEdge(x + 0.5) - yardEdge(x - 0.5)) });
     put('tractor', 9.4, -33.4, { rot: R.range(-0.8, 0.8) });
     put('hay_wagon', -8.6, -39.6, { rot: 1.2 + R.range(-0.3, 0.3) });
-    scatter(['barrel', 'barrel', 'milk_can', 'milk_can', 'wooden_crate', 'feed_sack', 'bucket', 'hay_bale', 'hay_bale'], 24, [0, -36, 14, 6]);
-    scatter(['pitchfork', 'shovel', 'wheelbarrow', 'rain_boot', 'lantern', 'apple_basket'], 11, [0, -36, 14, 6]);
+    keep(22.7, -33, 1.8); // before the porch
+    keep(0, -30.5, 2.6); // where the drive comes in
+    scatter(['round_bale', 'round_bale', 'hay_bale', 'barrel', 'wooden_crate', 'pumpkin', 'hay_wagon', 'tractor'], 15, [1, -36, 20, 6.4], { need: [1.7, 3.3] });
+    scatter([...STORES, 'pumpkin', 'trough'], 32, [0, -36, 16, 6.4], { need: [0.7, 1.55] });
+    scatter(['pitchfork', 'shovel', 'wheelbarrow', 'lantern', 'apple_basket'], 8, [0, -36, 14, 6]);
     scatter('goat', 5, [4, -36, 9, 5]);
     scatter(['dog', 'cat', 'cat', 'hen', 'crow', 'pigeon'], 12, [0, -36, 14, 6]);
     // pigs
     put('trough', -15.4, -31.6, { rot: 0.1 });
-    scatter('pig', 5, [-18, -36, 4.4]);
+    scatter('pig', 7, [-18, -36, 4.4], { need: [0.8, 1.5] });
     scatter('piglet', 7, [-18, -36, 4.4]);
     fence('rail_fence', [-23.4, -41], [-23.4, -31]);
     fence('rail_fence', [-13, -41], [-13, -31], { gaps: [1, 2] });
@@ -519,14 +570,14 @@ export function plan(kinds, land, seed) {
     sign(100, 20.2, -40.9, 1.1);
     climb('the hayloft', 1, 2.4, [[20.6, -42.5], [19.4, -42.6], [10.45, -44], [8.4, -44], [8, -42.9]]);
     const o = { on: loft };
-    [['hay_bale', 6.4, -47.8, 0], ['hay_bale', 6.4, -46.9, 0], ['barrel', 9.8, -47.6, 0], ['milk_can', 9.7, -46.6, 0], ['apple_basket', 6.2, -43.2, 0], ['owl', 7.4, -48.6, 0], ['trophy', 7.2, -45.4, 0], ['pitchfork', 8.4, -48.2, 1.2], ['feed_sack', 9.9, -42.4, 0]].forEach(([id, x, z, rot]) => put(id, x, z, { ...o, rot }));
+    [['hay_bale', 6.4, -47.8, 0], ['hay_bale', 6.4, -46.9, 0], ['barrel', 9.8, -47.6, 0], ['milk_can', 9.7, -46.6, 0], ['apple_basket', 6.2, -43.2, 0], ['owl', 7.4, -48.6, 0], ['toy_drum', 7.2, -45.4, 0, 0.8], ['wooden_crate', 8.5, -47.7, 0.3, 0.9], ['feed_sack', 9.9, -42.4, 0, 0.75], ['lantern', 6.3, -44.9, 0, 0.6]].forEach(([id, x, z, rot, need]) => put(id, x, z, { ...o, rot, ...(need && { need: [need, need] }) }));
     sun(8, -42.7, 2.0, { ...o, rot: 0 });
     // the farmhouse and its porch
     const home = put('farmhouse', 24, -38.6, { rot: -0.25, level: YARD });
     climb('the porch', 1.3, 1.7, [from(home, 0, 6.4), from(home, 0, 4.2), from(home, 0, 3.7)]);
     const porch = { on: home, under: 0.8 };
     sun(...from(home, 0, 3.75), 1.1, { ...porch, rot: -0.25 });
-    [['potted_geranium', -2.3, 3.4], ['potted_geranium', 2.4, 3.4], ['garden_chair', -1.4, 3.3], ['rain_boot', 1.2, 3.2], ['cat', 1.9, 3.9], ['lantern', -2.4, 4.1]].forEach(([id, a, b]) => put(id, ...from(home, a, b), { ...porch, rot: -0.25 }));
+    [['potted_geranium', -2.3, 3.4, 1], ['potted_geranium', 2.4, 3.4, 1.1], ['garden_chair', -1.4, 3.3, 0.8], ['pumpkin', 1.2, 3.2, 0.75], ['cat', 1.9, 4.1, 0.4], ['lantern', -2.4, 4.2, 0.6]].forEach(([id, a, b, need]) => put(id, ...from(home, a, b), { ...porch, rot: -0.25, need: [need, need] }));
     put('doghouse', 17.4, -34.4, { rot: 0.5 });
     put('well', 15.4, -30.8, {});
     put('outhouse', 31, -31.6, { rot: -0.5 });
@@ -538,7 +589,9 @@ export function plan(kinds, land, seed) {
   put('silo', 8.6, -59.4, { rot: 0 });
   put('silo', 12.0, -58.6, { rot: 0, scale: 0.82 });
   put('water_tower', -11.6, -57.5, { rot: 0.2 });
-  scatter(['round_bale', 'hay_bale', 'hay_bale', 'barrel', 'milk_can'], 13, [-8, -53, 7, 3]);
+  scatter(['round_bale', 'round_bale', 'hay_bale', 'barrel', 'wooden_crate'], 15, [-7, -54, 9, 4], { need: [1.2, 2.9] });
+  tryPut('hay_wagon', 9.5, -53.6, { need: [3, 3.4] });
+  tryPut('pickup', -8.4, -63.5, { need: [2.8, 3.2] });
   put('weathervane', -7.4, -51.6, { rot: 0.4 });
   sun(-13.6, -61, 3.2, { rot: 0.4 });
   keep(-2, -43, 6);
@@ -551,15 +604,16 @@ export function plan(kinds, land, seed) {
       const p = winding(MILL, t);
       const id = R.pick(t < 0.35 ? ['hay_bale', 'pumpkin', 'milk_can', 'barrel', 'sheep'] : ['round_bale', 'hay_bale', 'sheep', 'goat', 'cow', 'barrel']);
       const off = R.range(-1.1, 1.1);
-      if (R.chance(0.75)) tryPut(id, p.x + Math.sin(p.a) * off, p.z + Math.cos(p.a) * off, {});
+      if (R.chance(0.95)) tryPut(id, p.x + Math.sin(p.a) * off, p.z + Math.cos(p.a) * off, { need: [0.8 + t * 0.4, 1.5 + t * 1.1] }); // larger towards the top
       if (i % 3 === 0) tryPut(R.pick(['sunflower', 'sunflower', 'lavender', 'poppy']), p.x + Math.sin(p.a) * 1.75, p.z + Math.cos(p.a) * 1.75, { space: 0.4 });
     }
     sun(MILL.x + 2.6, MILL.z + 2.4, 2.6, { rot: 0.8 });
     const bar = winding(MILL, 0.055); // a log across the road
-    put('log', bar.x, bar.z, { rot: bar.a, scale: 1.35, y: -0.26 });
+    put('log', bar.x, bar.z, { rot: bar.a, scale: 1.35, y: -0.3 });
     climb('the windmill', 1.5, 4, [[winding(MILL, 0).x - 2, winding(MILL, 0).z + 1.6], ...Array.from({ length: 25 }, (_, i) => { const p = winding(MILL, i / 24); return [p.x, p.z]; })]);
     const foot = winding(MILL, 0);
     sign(150, foot.x - 2.6, foot.z + 1.4, -2.2);
+    [[-2.9, 0.6, 2.4], [-1.2, 3.0, 3], [0.4, -3.4, 3.4], [2.9, -1.6, 2.1]].forEach(([a, b, need]) => put('round_bale', MILL.x + a, MILL.z + b, { need: [need, need * 1.1] }));
     keep(MILL.x, MILL.z, MILL.r + 4);
     keep(foot.x - 2, foot.z + 1, 5);
   }
@@ -570,11 +624,13 @@ export function plan(kinds, land, seed) {
     keep(57.2, 6.5, 2.4);
     keep(56.4, 9.8, 2.2);
     [0, 1, 2].forEach((i) => keep(terraceEdge(i, -6) - 0.6, -6, 2)); // nothing here to use as a step
+    path('the orchard', 2.4, [[25, 11.5], ...[[0, 11.5], [0, 5], [0, -4], [0, -13], [0, -20.5], [1, -20.5], [1, -13], [1, -4], [1, 5], [1, 11.5], [2, 11.5]].map(([i, z]) => [terraceEdge(i, z) + 2.5, z]), [57.2, 6.5]], 1.2);
+    [[0, -20.5], [1, -20.5], [1, 11.5], [2, 11.5]].forEach(([i, z]) => keep(terraceEdge(i, z) + 2.5, z, 2)); // room to turn
+    clear([[29.4, -6], [36, -6], [44, -6], [55, -4]], 1.1);
     const fruit = R.shuffle(['apple_tree', 'apple_tree', 'orange_tree', 'blossom_tree']);
-    [[29.5, 5], [37.4, 5], [46.2, 5], [56, 5]].forEach(([x, n], i) => { for (let j = 0; j < n; j += 1) { const z = -18.5 + j * 6.6 + R.range(-0.5, 0.5); if (i || j > 1) tryPut(fruit[i], x + 2.4 * Math.sin(z * 0.1 + i * 0.9) * (i ? 1 : 0.4) + R.range(-0.4, 0.4), z, { scale: R.range(0.85, 1.1), space: 0.6 }); } });
-    [0, 1, 2].forEach((i) => { const x = [38.6, 47.4, 55][i]; scatter([['apple', 'lemon', 'apple_basket'], ['beehive', 'honey_jar', 'bumble_bee', 'apple_basket'], ['apple_basket', 'wooden_crate', 'wheelbarrow', 'picnic_basket']][i], 13, [x, -5, 3, 15], { box: true }); });
+    [[29.5, 5], [37.4, 5], [46.2, 5], [56, 5]].forEach(([x, n], i) => { for (let j = 0; j < n; j += 1) { const z = -18.5 + j * 6.6 + R.range(-0.5, 0.5); if (i || j > 1) tryPut(fruit[i], x + 2.4 * Math.sin(z * 0.1 + i * 0.9) * (i ? 1 : 0.4) + R.range(-0.4, 0.4), z, { need: [[1.6, 2.1], [2, 2.8], [2.7, 3.6], [3.5, 4.4]][i], space: 0.6 }); } }); // young trees at the foot, old ones at the top
+    [0, 1, 2].forEach((i) => { const x = [38.6, 47.4, 55][i]; scatter([['apple', 'apple_basket', 'pumpkin'], ['beehive', 'apple_basket', 'barrel'], ['apple_basket', 'wooden_crate', 'wheelbarrow', 'round_bale']][i], 16, [x, -5, 3, 15], { box: true, need: [[0.5, 1.4], [0.8, 1.9], [1.1, 2.6]][i] }); });
     scatter(['deer', 'rabbit', 'squirrel', 'robin', 'fox', 'skunk'], 12, [48, -5, 13, 15]);
-    climb('the orchard', 0, 2.4, [[25, 11.5], ...[[0, 11.5], [0, 5], [0, -4], [0, -13], [0, -20.5], [1, -20.5], [1, -13], [1, -4], [1, 5], [1, 11.5], [2, 11.5]].map(([i, z]) => [terraceEdge(i, z) + 2.5, z]), [57.2, 6.5]]);
     climb('the orchard steps', 1.5, 9, [[29.4, -6], [36, -6], [44, -6], [55, -4]]);
     const table = put('picnic_table', 57.6, -12.6, { rot: 0.4 });
     put('watermelon', 57.6, -12.6, { on: table });
@@ -613,12 +669,11 @@ export function plan(kinds, land, seed) {
     sign(50, mx - 2.7, mz - 1.2, -0.9);
     sun(mx + 2.8, mz + 0.5, 1.6, { on: tower, under: 3, rot: -1.5 });
     climb('the lookout', 0.5, 1.25, [[mx - 3.35, mz + 0.24], [mx - 2.6, mz + 0.2], [mx + 0.8, mz], [mx + 1.8, mz], [mx + 2.6, mz + 0.4]]);
-    put('crow', mx + 2.0, mz - 0.7, { on: tower, under: 3 });
-    put('pumpkin', mx + 1.8, mz + 0.8, { on: tower, under: 3 });
-    for (let i = 0; i < w; i += 1) for (let j = 0; j < h; j += 1) if (!middle(i, j)) scatter([R.pick(['pumpkin', 'corn_cob', 'crow', 'watermelon', 'mouse', 'milk_can', 'hay_bale', 'raccoon', 'rabbit', 'eggplant'])], R.pick([1, 2, 2, 3]), [x0 + (i + 0.5) * cell, z0 + (j + 0.5) * cell, 0.8]);
+    [['crow', 2.0, -0.7, 0.4], ['pumpkin', 1.8, 0.8, 0.46], ['lantern', 2.9, -0.7, 0.42], ['picnic_basket', 2.4, 0.1, 0.44]].forEach(([id, a, b, need]) => put(id, mx + a, mz + b, { on: tower, under: 3, need: [need, need * 1.08] }));
+    for (let i = 0; i < w; i += 1) for (let j = 0; j < h; j += 1) if (!middle(i, j)) scatter([R.pick(['pumpkin', 'corn_cob', 'crow', 'watermelon', 'mouse', 'milk_can', 'hay_bale', 'raccoon', 'rabbit', 'eggplant'])], R.pick([1, 2, 2, 3]), [x0 + (i + 0.5) * cell, z0 + (j + 0.5) * cell, 0.8], { need: [0.2, 0.95] });
     put('scarecrow', x0 + gate[0] * cell - 0.6, z0 - 1.6, { rot: Math.PI });
     put('scarecrow', x0 - 1.8, z0 + gate[1] * cell - 0.6, { rot: -1.5 });
-    scatter(['pumpkin', 'pumpkin', 'watermelon', 'crow'], 20, [40, 46.4, 9, 2], { scale: 1.1 });
+    scatter(['pumpkin', 'pumpkin', 'watermelon', 'corn_cob'], 24, [40, 46.4, 9, 2.4], { need: [0.35, 1.7] });
   }
 
   // ==== the oak on the south hill ====
@@ -660,8 +715,10 @@ export function plan(kinds, land, seed) {
       if (d > 1.5 && d < 2.6) tryPut(R.pick(['cattail', 'iris', 'rock', 'pickerelweed', 'leopard_frog', 'rock', 'dragonfly']), x, z, {});
     }
     scatter('lily_pad', 5, [-22, 17.5, 4, 4], { wet: true });
+    clear(CREEK, 2.8);
     const bank = (ids, n, r0, r1, o) => { for (let i = 0; i < n; i += 1) { const a = R() * TAU; const r = R.range(r0, r1); tryPut(R.pick(ids), POND.x + Math.sin(a) * r, POND.z + Math.cos(a) * r, o); } };
     bank(['lily_pad'], 24, 6, 9.6, { wet: true });
+    [0.4, 0.8, 1.5, 2.6].forEach((need) => bank(['rubber_duck'], 1, 5.4, 8.6, { wet: true, need: [need, need * 1.1] })); // a family of bath ducks, up to a giant
     bank(['mallard', 'mallard', 'muscovy', 'rubber_duck'], 14, 5.6, 9.5, { wet: true });
     bank(['cattail', 'cattail', 'pickerelweed', 'boulder', 'rock'], 34, 11.3, 13, {});
     bank(['egret', 'crane', 'leopard_frog', 'treefrog', 'box_turtle', 'dragonfly', 'iris', 'pitcher_plant'], 32, 12, 16, {});
@@ -671,7 +728,7 @@ export function plan(kinds, land, seed) {
     put('palm', POND.x + 0.3, POND.z - 0.5, { scale: 0.7 });
     sun(POND.x - 0.9, POND.z + 0.6, 1.9, { rot: 0.4 });
     ring('fern', 3, POND.x, POND.z, 2, { turn: 1.2, scale: 0.6 });
-    scatter(['trophy', 'pumpkin', 'crane', 'lantern', 'banjo', 'barrel'], 7, [POND.x, POND.z, 2]);
+    scatter(['trophy', 'pumpkin', 'crane', 'lantern', 'banjo', 'barrel'], 7, [POND.x, POND.z, 2], { need: [0.5, 1] });
   }
 
   // ==== the pasture and its two hills ====
@@ -680,12 +737,12 @@ export function plan(kinds, land, seed) {
     // a fold of stone walls on the high hill
     const H = { x: -52, z: -24 };
     const mouth = R.pick([1, 4, 7]);
-    for (let i = 1; i < 13; i += 1) keep(H.x + Math.sin((mouth / 9) * TAU) * i, H.z + Math.cos((mouth / 9) * TAU) * i, 1);
+    for (let i = 1; i < 16; i += 1) keep(H.x + Math.sin((mouth / 9) * TAU) * i, H.z + Math.cos((mouth / 9) * TAU) * i, 1);
     for (let i = 0; i < 9; i += 1) if (i !== mouth) { const a = (i / 9) * TAU; put('stone_wall', H.x + Math.sin(a) * 3.15, H.z + Math.cos(a) * 3.15, { rot: a }); }
-    scatter('cow', 8, [W.x, W.z, 16, 18]);
+    scatter('cow', 9, [W.x, W.z, 16, 18], { need: [1.3, 2] });
     scatter('calf', 5, [W.x, W.z, 14, 16]);
     scatter('horse', 5, [W.x - 2, W.z - 16, 13, 10]);
-    scatter('round_bale', 8, [W.x, W.z, 17, 19]);
+    scatter(['round_bale', 'round_bale', 'hay_bale'], 16, [W.x, W.z, 17, 19], { need: [0.8, 3] });
     scatter('trough', 2, [W.x, W.z, 10]);
     fence('rail_fence', [-29, -26], [-29, -3], { gaps: [4, 5] });
     fence('rail_fence', [-62, 14], [-32, 14], { gaps: [3, 4, 9] });
@@ -725,17 +782,27 @@ export function plan(kinds, land, seed) {
     const [one, two] = R.shuffle(['beach_sunflower', 'thistle', 'muhly', 'poppy', 'daisy', 'lavender', 'sunflower']);
     scatter([one, one, two], n, [x, z, a, b]);
     scatter(['beautyberry', 'palmetto', 'prickly_pear', 'fern', 'iris', 'pine_lily'], Math.round(n * 0.5), [x, z, a, b]);
+    scatter([...YOUNG, ...BUSHES], Math.round(n * 0.6), [x, z, a, b], { need: [1.2, 4], space: 0.6 });
     scatter(['rabbit', 'fox', 'armadillo', 'skunk', 'turkey', 'garter_snake', 'corn_snake', 'deer', 'monarch', 'opossum'], Math.round(n * 0.5), [x, z, a, b]);
   });
   [[-9, 22.5], [34.5, 18.5], [-26.5, -31], [18.5, 8.5], [-33, 45]].forEach(([x, z]) => tryPut(R.pick(['pickup', 'tractor', 'hay_wagon']), x, z));
   [['tent', -52, 42], ['canoe', -30, 47], ['greenhouse', 30, 5], ['chicken_coop', -34, -34], ['log', 18, -24], ['log', -24, 24.6], ['boulder', -17, 20], ['boulder', 21, 26], ['boulder', -30, 6], ['doghouse', 13, 33]].forEach(([id, x, z]) => tryPut(id, x + R.range(-1, 1), z + R.range(-1, 1)));
+  // what comes from here on lies anywhere, but on no way up
+  climbs.filter((c) => !c.frame).forEach((c) => c.points.forEach(([x, z]) => keep(x, z, Math.max(0.3, c.size * 0.8))));
   const TREES = ['pine', 'pine', 'magnolia', 'maple', 'maple', 'palm', 'poplar', 'oak_tree', 'oak'];
   for (let g = 0; g < 14; g += 1) { // groves, with gaps to look through
     const a = (g / 14) * TAU + R.range(-0.1, 0.1);
     const kind = R.pick(TREES);
-    for (let i = 0; i < 4; i += 1) { const b = a + R.range(-0.13, 0.13); const r = R.range(58, EDGE - 2.5); tryPut(R.chance(0.7) ? kind : R.pick(TREES), Math.sin(b) * r, Math.cos(b) * r, { scale: R.range(0.8, 1.08), space: 0.7 }); }
+    for (let i = 0; i < 4; i += 1) { const b = a + R.range(-0.13, 0.13); const r = R.range(58, EDGE - 2.5); if (!maze(Math.sin(b) * r, Math.cos(b) * r, 6)) tryPut(R.chance(0.7) ? kind : R.pick(TREES), Math.sin(b) * r, Math.cos(b) * r, { scale: R.range(0.8, 1.08), space: 0.7 }); }
   }
-  [[-20, -21.5], [19.5, 12], [-20, 31], [23, 41], [-31, -45], [2, 38], [17, -52], [-3, 58], [60, 34], [-64, -34], [-15.5, -8], [16.5, -7], [17.5, 17], [-16, 14.5]].forEach(([x, z]) => tryPut(R.pick(['maple', 'magnolia', 'palm', 'poplar', 'apple_tree', 'pine', 'orange_tree']), x + R.range(-1, 1), z + R.range(-1, 1), { space: 0.6 }));
+  [[-20, -21.5], [19.5, 12], [-20, 31], [23, 41], [-31, -45], [2, 38], [17, -52], [-3, 58], [60, 34], [-64, -34], [-15.5, -8], [16.5, -7], [17.5, 17], [-16, 14.5]].forEach(([x, z]) => tryPut(R.pick(YOUNG), x + R.range(-1, 1), z + R.range(-1, 1), { need: [3, 7.5], space: 0.6 }));
+  roam(YOUNG, 4, 45, 66, { need: [5.4, 8.2] });
+  // on the way from place to place: always something a little larger than the ball that comes by
+  for (let i = 0; i < 16; i += 1) { const a = (i / 16) * TAU; const d = i % 2 ? 19 : 25; scatter([...HANDFULS, ...HANDS, ...HANDS, ...SMALL], 11, [Math.sin(a) * d, Math.cos(a) * d, 1.8]); }
+  roam([...CROPS, ...POTS, ...TOYS], 44, 14, 48, { need: [0.12, 0.35] });
+  roam([...CROPS, ...POTS, ...TOYS, ...STORES], 70, 14, 34, { need: [0.3, 1.1] });
+  roam([...STORES, ...BUSHES, 'pumpkin', 'boulder', 'round_bale', 'garden_gnome', 'toadstool'], 64, 18, 62, { need: [0.9, 2.5] });
+  roam([...YOUNG, ...BUSHES, 'round_bale', 'boulder', 'tent'], 40, 26, 66, { need: [2.2, 4.8], space: 0.8 });
 
   // woods on the hills behind the farm: scenery, too far out to reach
   for (let i = 0; i < 150; i += 1) {

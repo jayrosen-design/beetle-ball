@@ -18,7 +18,7 @@ import {
   clamp, damp, smooth,
 } from './util.js';
 
-const ROUND = 240; // seconds
+const ROUND = 360; // seconds
 const SUN = 6; // seconds for a golden sun
 const STARS = [1.5, 4, 9.3]; // metres
 const STORE = 'beetle-ball';
@@ -225,7 +225,7 @@ class Game {
         const k = items.list[a.kind];
         const fresh = !this.known.has(k.id);
         if (fresh) { this.known.add(k.id); this.fresh.push(a.kind); saved.found.push(k.id); }
-        ui.find(a.kind, fresh);
+        ui.find(a.kind, fresh, a.scale);
         sound.take(a.need / ball.size, k.voice);
         this.shake = Math.max(this.shake ?? 0, smooth(0.5, 1, a.need / ball.size) * 0.6);
         if (k.id === 'golden_sun') { if (this.mode === 'play') this.left += SUN; ui.suns(this.suns.found, this.suns.list.length); ui.cheer(this.mode === 'play' ? `+${SUN} seconds` : 'A golden sun!'); sound.chime([79, 84, 88, 91, 96], 0.07, 0.16); this.beetle.cheer(1.1); }

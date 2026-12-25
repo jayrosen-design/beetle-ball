@@ -3,8 +3,9 @@ import * as THREE from 'three';
 import { clamp, damp, random } from './util.js';
 import { EDGE } from './land.js';
 
-const GAIN = 0.162; // growth from one thing exactly as big as the ball can take; smaller ones give less
-const HEAVY = 0.45; // what is left of that for a ball of 3 m and more: a big ball crosses the farm in seconds, so it has to work for each metre
+const GAIN = 0.38; // growth from one thing exactly as big as the ball can take; smaller ones give less
+const FIT = 2.5; // how much the right size matters: a thing half as big as the ball can take gives a sixth, so it pays to look for the next right one
+const HEAVY = 0.12; // what is left of that for a ball of 3 m and more: a big ball crosses the farm in seconds, so it has to work for each metre
 const CARRY = 230; // things shown on the ball
 const START = 0.04;
 const STEP = 0.3; // a ledge is climbed when the ball meets it with its lower part: at up to 0.35 of the ball's width
@@ -230,7 +231,7 @@ export default class Ball {
     t.glow = 0;
     const R = this.size / 2;
     if (t.k.id === 'golden_sun') t.scale = Math.min(t.scale, this.size * 1.4); // a big one shrinks to fit
-    if (!t.spent) this.volume *= 1 + GAIN * (1 - (1 - HEAVY) * clamp(Math.log(this.goalSize / 0.4) / Math.log(3 / 0.4), 0, 1)) * Math.min(1, t.need / this.goalSize) ** 2;
+    if (!t.spent) this.volume *= 1 + GAIN * (1 - (1 - HEAVY) * clamp(Math.log(this.goalSize / 0.12) / Math.log(3 / 0.12), 0, 1)) * Math.min(1, t.need / this.goalSize) ** FIT;
     this.count += 1;
     this.kinds.set(t.kind, (this.kinds.get(t.kind) ?? 0) + 1);
     if (!this.biggest || t.need > this.biggest.need) this.biggest = t;

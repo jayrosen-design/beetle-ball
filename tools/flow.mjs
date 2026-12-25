@@ -110,7 +110,7 @@ await Promise.all([
     await page.click('#quit');
     await page.click('#free');
     const f = await run(6);
-    check('free roll has no clock', f.left === 240 && await page.evaluate(() => document.getElementById('clock').hidden));
+    check('free roll has no clock', f.left === 360 && await page.evaluate(() => document.getElementById('clock').hidden));
   }),
   visit('landscape', phone({ width: 740, height: 340 }), async ({ page, run, shot, small, cut }) => {
     check('title fits', !(await small()).length && !(await cut()).length, [...await small(), ...await cut()].join());
