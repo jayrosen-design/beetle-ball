@@ -1,7 +1,7 @@
 // node props/check.mjs - builds every prop and reports its size, triangle count and tiles.
 import Prop from './kit.mjs';
 
-const files = ['small', 'garden', 'farm'];
+const files = ['small', 'garden', 'farm', 'climb'];
 const tiles = new Set();
 let bad = 0;
 await Promise.all(files.map(async (f) => {

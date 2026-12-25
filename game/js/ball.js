@@ -1,11 +1,13 @@
 // The dung ball: rolls, bumps, grows, and carries what it has picked up.
 import * as THREE from 'three';
 import { clamp, damp, random } from './util.js';
-import { EDGE } from './level.js';
+import { EDGE } from './land.js';
 
-const GAIN = 0.155; // growth from one thing exactly as big as the ball can take; smaller ones give less
+const GAIN = 0.162; // growth from one thing exactly as big as the ball can take; smaller ones give less
+const HEAVY = 0.45; // what is left of that for a ball of 3 m and more: a big ball crosses the farm in seconds, so it has to work for each metre
 const CARRY = 230; // things shown on the ball
 const START = 0.04;
+const STEP = 0.3; // a ledge is climbed when the ball meets it with its lower part: at up to 0.35 of the ball's width
 
 const V = new THREE.Vector3();
 const W = new THREE.Vector3();
@@ -15,6 +17,7 @@ const N = new THREE.Matrix4();
 const S = new THREE.Vector3();
 const AXIS = new THREE.Vector3();
 const n3 = [0, 1, 0];
+const RIM = [0.25, 0.5, 0.75, 0.94].flatMap((r) => Array.from({ length: 10 }, (_, i) => [Math.sin(i * 0.6283 + r) * r, Math.cos(i * 0.6283 + r) * r])); // spots under the ball where a ledge may touch it
 
 function lumpy() {
   const g = new THREE.IcosahedronGeometry(1, 12);
@@ -65,6 +68,9 @@ export default class Ball {
     this.boost = 0;
     this.boostWait = 0;
     this.squash = 0;
+    this.flow = 0; // grows while the ball keeps its direction
+    this.along = 0; // seconds left of rolling along something it cannot pass
+    this.lean = 0; // seconds spent leaning on it
     this.grounded = false;
     this.wet = false;
     this.events.length = 0;
@@ -74,7 +80,7 @@ export default class Ball {
 
   get grab() { return this.size * 1.0; }
 
-  get topSpeed() { return 0.19 * (this.size / START) ** 0.83; }
+  get topSpeed() { return 0.215 * (this.size / START) ** 0.87; }
 
   dash() {
     if (this.boostWait > 0) return false;
@@ -84,11 +90,20 @@ export default class Ball {
   }
 
   update(dt, wish) {
+    this.wish = wish;
     this.size += (this.goalSize - this.size) * (1 - Math.exp(-6 * dt));
     this.bonkWait = Math.max(0, this.bonkWait - dt);
     this.boostWait = Math.max(0, this.boostWait - dt);
     this.boost = Math.max(0, this.boost - dt);
     this.squash = damp(this.squash, 0, 9, dt);
+    this.along = Math.max(0, this.along - dt);
+    // a ball kept on its way gathers speed
+    const push = Math.hypot(wish.x, wish.z);
+    const speed = Math.hypot(this.vx, this.vz);
+    const steady = push > 0.8 && speed > this.topSpeed * 0.6 && (wish.x * this.vx + wish.z * this.vz) / (push * speed) > 0.92;
+    this.flow = clamp(this.flow + (steady ? dt / 2.5 : -dt * 1.5), 0, 1);
+    // leaning on something without getting on: after a moment it slips round it, to the side it leans to
+    this.lean = push > 0.5 && this.along > 0 && (speed < this.topSpeed * 0.3 || this.lean > 0.45) ? this.lean + dt : 0;
     const steps = clamp(Math.ceil((Math.hypot(this.vx, this.vy, this.vz) * dt) / (this.size * 0.1)), 2, 6);
     for (let i = 0; i < steps; i += 1) this.step(dt / steps, wish);
     this.mesh.position.set(this.x, this.y, this.z);
@@ -98,19 +113,28 @@ export default class Ball {
 
   step(dt, wish) {
     const R = this.size / 2;
-    const top = this.topSpeed * (this.boost > 0 ? 1.75 : 1);
+    const top = this.topSpeed * (this.boost > 0 ? 1.75 : 1) * (1 + 0.15 * this.flow);
     const push = Math.hypot(wish.x, wish.z);
-    const rate = push > 0.05 ? (this.boost > 0 ? 9 : 4.6) : 2.6; // eslint-disable-line no-nested-ternary
+    const rate = push > 0.05 ? (this.boost > 0 ? 9 : 4.6) : (this.grounded ? 4 : 2.6); // eslint-disable-line no-nested-ternary
     const k = 1 - Math.exp(-rate * dt);
-    const grip = this.grounded ? 1 : 0.35;
-    this.vx += (wish.x * top - this.vx) * k * grip;
-    this.vz += (wish.z * top - this.vz) * k * grip;
+    const grip = this.grounded ? 1 : (this.steep ? 0.12 : 0.35); // eslint-disable-line no-nested-ternary
+    let [tx, tz] = [wish.x * top, wish.z * top];
+    if (this.along > 0 && this.wall) { // against something firm: turn the push along it, so that the ball slips past instead of leaning on it
+      const [nx, nz] = this.wall;
+      const into = tx * nx + tz * nz;
+      const [sx, sz] = [tx - nx * into, tz - nz * into];
+      const side = Math.hypot(sx, sz);
+      if (into < 0 && side > push * top * (this.lean > 0.45 ? 0.02 : 0.25)) { const f = (push * top * 0.85) / side; tx = sx * f + nx * into * 0.15; tz = sz * f + nz * into * 0.15; }
+    }
+    this.vx += (tx - this.vx) * k * grip;
+    this.vz += (tz - this.vz) * k * grip;
     this.vy -= 15 * this.size * dt;
     const [ox, oz] = [this.x, this.z];
     this.x += this.vx * dt;
     this.y += this.vy * dt;
     this.z += this.vz * dt;
     this.grounded = false;
+    this.steep = false;
 
     // the land, and the pond, on which the ball floats
     const h = this.land.height(this.x, this.z);
@@ -118,13 +142,31 @@ export default class Ball {
     const wet = h < float;
     if (wet !== this.wet) { this.wet = wet; this.events.push(['splash', wet]); }
     if (wet) { n3[0] = 0; n3[1] = 1; n3[2] = 0; } else this.land.normal(this.x, this.z, n3);
+    if (!wet && n3[1] < 0.995) { // a bank narrower than the ball is no slope to lie on: then only the spots below count
+      const real = this.land.height(this.x - n3[0] * R, this.z - n3[2] * R);
+      if (real < h + (R * (n3[0] ** 2 + n3[2] ** 2)) / n3[1] - R * 0.08) { n3[0] = 0; n3[1] = 1; n3[2] = 0; }
+    }
     const deep = R - (this.y - Math.max(h, float)) * n3[1];
     if (deep > 0) this.shove(n3[0], n3[1], n3[2], deep);
+    if (R > 0.03) { // banks and ledges beside the middle: a big ball rolls over what stops a small one
+      let far = R;
+      for (let i = 0; i < RIM.length; i += 1) {
+        const [px, pz] = [RIM[i][0] * R, RIM[i][1] * R];
+        const dy = this.y - this.land.height(this.x + px, this.z + pz);
+        const d = Math.hypot(px, dy, pz);
+        if (d < far) { far = d; n3[0] = -px / d; n3[1] = dy / d; n3[2] = -pz / d; }
+      }
+      if (far < R - 1e-6) {
+        const into = -(this.vx * n3[0] + this.vy * n3[1] + this.vz * n3[2]);
+        if (n3[1] > STEP && n3[1] < 0.9 && into > 0 && push > 0.3) this.vy += into * 0.9;
+        this.shove(n3[0], n3[1], n3[2], R - far);
+      }
+    }
 
     // the rim of the level
     const out = Math.hypot(this.x, this.z);
     const rim = EDGE - R * 0.4;
-    if (out > rim) this.shove(-this.x / out, 0, -this.z / out, out - rim);
+    if (out > rim) { this.wall = [-this.x / out, -this.z / out]; this.along = 0.12; this.shove(-this.x / out, 0, -this.z / out, out - rim); }
 
     // things
     const { field } = this;
@@ -132,21 +174,30 @@ export default class Ball {
     field.around(this.x, this.z, grab + 0.05, (t) => {
       if (!t.live) return;
       const dy = t.y - this.y;
-      if (dy > grab || dy + t.k.dims[1] * t.scale < -grab * 1.2) return;
-      const can = t.need <= this.grab && !(t.shy > 0);
+      if (dy - t.rise > grab || dy + t.rise + t.k.dims[1] * t.scale < -grab * 1.2) return;
+      const can = (t.need <= this.grab || t.k.id === 'golden_sun') && !(t.shy > 0); // a sun is anyone's who gets there
       const hit = field.touch(t, this.x, this.y, this.z, can ? grab : R);
       if (hit.depth <= 0) return;
       if (can) { this.take(t); return; }
       if (t.need < this.size * 0.1) return;
+      if (t.charge > 0) { this.butt(t, hit); return; }
       const into = -(this.vx * hit.x + this.vy * hit.y + this.vz * hit.z);
       const flat = Math.hypot(hit.x, hit.z);
-      if (flat > 0.75 && into > this.topSpeed * 0.62 && this.bonkWait === 0) this.bonk(t, hit, into);
+      const loose = !t.k.fixed && !t.plug && t.need < this.size * 2.4; // not much too big: slides away instead of standing firm
+      if (flat > 0.75 && into > this.topSpeed * 0.62 && this.bonkWait === 0 && !(loose && t.need < this.size * 1.7)) this.bonk(t, hit, into);
       if (flat > 0.75 && into > this.topSpeed * 0.2) { t.nudge = 1; }
-      if (flat > 0.6) this.wall = [hit.x, hit.z, t];
-      if (hit.y > 0.12 && hit.y < 0.85 && into > 0 && push > 0.3) this.vy += into * 0.9; // a little help over low steps
-      let give = 0; // things not much too big slide away instead of standing firm
-      if (flat > 0.3 && !t.k.fixed && t.need < this.size * 2.4) { give = 0.62; field.push(t, -hit.x * hit.depth * give, -hit.z * hit.depth * give); }
-      this.shove(hit.x, hit.y, hit.z, hit.depth * (1 - give));
+      if (flat > 0.6) { this.wall = [hit.x / flat, hit.z / flat, t]; if (!loose) this.along = 0.12; }
+      if (hit.y > STEP && hit.y < 0.9 && into > 0 && push > 0.3) this.vy += into * 0.9; // a little help over low steps
+      if (flat > 0.3 && loose) {
+        // forward and off to its own side, so that it does not stay in the way
+        const give = 0.62 + 0.3 * clamp(1.6 - t.need / this.size, 0, 1);
+        const v = Math.hypot(this.vx, this.vz) || 1;
+        const [sx, sz] = [-this.vz / v, this.vx / v];
+        const side = (t.x - this.x) * sx + (t.z - this.z) * sz < 0 ? -1 : 1;
+        const d = hit.depth * give;
+        field.push(t, -hit.x * d + sx * side * d * 1.2, -hit.z * d + sz * side * d * 1.2);
+        this.shove(hit.x, hit.y, hit.z, hit.depth * (1 - give), 1 - give * 0.8);
+      } else this.shove(hit.x, hit.y, hit.z, hit.depth);
     });
 
     // rolling
@@ -158,16 +209,17 @@ export default class Ball {
     }
   }
 
-  shove(nx, ny, nz, depth) {
+  /** Out of something along its normal. hard: the share of the speed into it that is lost. */
+  shove(nx, ny, nz, depth, hard = 1) {
     this.x += nx * depth;
     this.y += ny * depth;
     this.z += nz * depth;
     const into = this.vx * nx + this.vy * ny + this.vz * nz;
     if (into < 0) {
       if (ny > 0.7 && -into > this.size * 3.2) { this.squash = Math.min(0.3, -into / (this.size * 26)); this.events.push(['land', -into / this.size]); }
-      this.vx -= nx * into; this.vy -= ny * into; this.vz -= nz * into;
+      this.vx -= nx * into * hard; this.vy -= ny * into * hard; this.vz -= nz * into * hard;
     }
-    if (ny > 0.35) this.grounded = true;
+    if (ny > 0.62) this.grounded = true; else if (ny > 0.05) this.steep = true; // too steep to push against
   }
 
   /** Picks a thing up and sticks it on where it was touched. */
@@ -177,7 +229,8 @@ export default class Ball {
     t.held = true;
     t.glow = 0;
     const R = this.size / 2;
-    if (!t.spent) this.volume *= 1 + GAIN * Math.min(1, t.need / this.goalSize) ** 2;
+    if (t.k.id === 'golden_sun') t.scale = Math.min(t.scale, this.size * 1.4); // a big one shrinks to fit
+    if (!t.spent) this.volume *= 1 + GAIN * (1 - (1 - HEAVY) * clamp(Math.log(this.goalSize / 0.4) / Math.log(3 / 0.4), 0, 1)) * Math.min(1, t.need / this.goalSize) ** 2;
     this.count += 1;
     this.kinds.set(t.kind, (this.kinds.get(t.kind) ?? 0) + 1);
     if (!this.biggest || t.need > this.biggest.need) this.biggest = t;
@@ -198,6 +251,7 @@ export default class Ball {
 
   bonk(t, hit, into) {
     this.bonkWait = 0.7;
+    this.flow = 0;
     this.vx += hit.x * into * 0.55;
     this.vz += hit.z * into * 0.55;
     this.vy += this.size * 1.6;
@@ -213,6 +267,20 @@ export default class Ball {
       lost = 1;
     }
     this.events.push(['bonk', t, into / this.topSpeed, lost]);
+  }
+
+  /** A cross animal sends the ball flying. */
+  butt(thing, hit) {
+    const t = thing;
+    const flat = Math.hypot(hit.x, hit.z) || 1;
+    t.charge = 0;
+    t.calm = 7;
+    this.flow = 0;
+    this.vx = (hit.x / flat) * this.topSpeed * 1.7;
+    this.vz = (hit.z / flat) * this.topSpeed * 1.7;
+    this.vy = this.size * 3.4;
+    this.shove(hit.x, 0, hit.z, hit.depth);
+    this.events.push(['butt', t]);
   }
 
   drop(t) {

@@ -51,7 +51,13 @@ export default class Beetle {
     this.acts.push.timeScale = 0.5 + pace * 1.5;
     this.mixer.update(dt);
 
-    if (pace > 0.08) this.heading = turnTo(this.heading, Math.atan2(ball.vx, ball.vz), 1 - Math.exp(-9 * dt));
+    // it stays behind the ball, also when the ball rolls back at it from a slope
+    const { x: px, z: pz } = ball.wish ?? { x: 0, z: 0 };
+    const pushing = Math.hypot(px, pz) > 0.1;
+    const back = pushing ? px * ball.vx + pz * ball.vz < 0 : Math.sin(this.heading) * ball.vx + Math.cos(this.heading) * ball.vz < 0;
+    if (pace > 0.08 && !back) this.heading = turnTo(this.heading, Math.atan2(ball.vx, ball.vz), 1 - Math.exp(-9 * dt));
+    else if (pushing) this.heading = turnTo(this.heading, Math.atan2(px, pz), 1 - Math.exp(-9 * dt));
+    else if (back) this.heading = turnTo(this.heading, face, 1 - Math.exp(-0.5 * dt));
     else this.heading = turnTo(this.heading, face, 1 - Math.exp(-2 * dt));
     // a big ball leaves the beetle small beside it, but never lost
     const share = 0.86 - 0.44 * smooth(-1.4, 1, Math.log10(ball.size));

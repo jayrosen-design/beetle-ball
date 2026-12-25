@@ -73,7 +73,7 @@ await Promise.all(items.map(async (it) => {
   tiles[`@${it.id}`] = t;
 }));
 
-for (const file of ['small', 'garden', 'farm']) { // eslint-disable-line no-restricted-syntax
+for (const file of ['small', 'garden', 'farm', 'climb']) { // eslint-disable-line no-restricted-syntax
   const all = (await import(`./props/${file}.mjs`)).default; // eslint-disable-line no-await-in-loop
   Object.entries(all).forEach(([id, [name, build]]) => {
     const p = new Prop(id);

@@ -182,7 +182,7 @@ export default class Prop {
           verts.push({
             p: [Math.sin(a) * q[0] * w, q[1], Math.cos(a) * q[0] * w],
             n: [(Math.sin(a) * m[0]) / l, m[1] / l, (Math.cos(a) * m[0]) / l],
-            uv: [s / seg, (run + e * step) / total],
+            uv: [o.mirror ? 1 - Math.abs((2 * s) / seg - 1) : s / seg, (run + e * step) / total], // mirrored: no seam where the picture meets itself
             a,
           });
         }
@@ -194,6 +194,16 @@ export default class Prop {
         if (pts[i + 1][0] > 1e-6) tris.push(a, d, c);
       }
     });
+    if (o.lumpy) { // shade from the real surface instead of the round one
+      const sum = {};
+      const key = (v) => v.p.map((q) => Math.round(q * 1e4)).join();
+      for (let i = 0; i < tris.length; i += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => new Vector3(...verts[tris[i + k]].p));
+        const n = b.sub(a).cross(c.sub(a));
+        [0, 1, 2].forEach((k) => { (sum[key(verts[tris[i + k]])] ??= new Vector3()).add(n); });
+      }
+      verts.forEach((v) => { const n = sum[key(v)]; if (n?.lengthSq() > 0) v.n = n.clone().normalize().toArray(); }); // eslint-disable-line no-param-reassign
+    }
     return this.mesh(verts, tris, o);
   }
 
@@ -363,6 +373,7 @@ export default class Prop {
       box[2] = Math.min(box[2], this.p[i + 2]); box[3] = Math.max(box[3], this.p[i + 2]);
     }
     const [mx, mz] = [(box[0] + box[1]) / 2, (box[2] + box[3]) / 2];
+    this.moved = [mx, low, mz];
     for (let i = 0; i < this.p.length; i += 3) { this.p[i] -= mx; this.p[i + 1] -= low; this.p[i + 2] -= mz; }
     const g = new BufferGeometry();
     g.setAttribute('position', new BufferAttribute(Float32Array.from(this.p), 3));

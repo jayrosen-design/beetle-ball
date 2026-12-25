@@ -1,7 +1,8 @@
 // One thumb anywhere rolls the ball. A second finger or the right mouse button looks around. Keys and gamepads work too.
 import { clamp } from './util.js';
 
-const REACH = 58; // pixels from the resting point to full speed
+const REACH = 58; // pixels from the resting point to the ring
+const FULL = 30; // pixels to full speed: a thumb that rests anywhere near the ring rolls as fast as one on it
 const KEYS = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', KeyQ: 'lookLeft', KeyE: 'lookRight' };
 
 export default class Input {
@@ -20,7 +21,8 @@ export default class Input {
 
     surface.addEventListener('pointerdown', (e) => this.press(e));
     surface.addEventListener('pointermove', (e) => this.drag(e));
-    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((n) => surface.addEventListener(n, (e) => this.lift(e)));
+    ['pointerup', 'pointercancel'].forEach((n) => window.addEventListener(n, (e) => this.lift(e)));
+    surface.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false }); // a long press must stay a thumb that rolls, not a menu or a magnifier
     surface.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', (e) => {
       if (!this.on) return;
@@ -29,7 +31,7 @@ export default class Input {
       if (e.code === 'Space' || e.code.startsWith('Shift')) { e.preventDefault(); if (!e.repeat) this.onDash(); } else if (KEYS[e.code]) { e.preventDefault(); this.down.add(KEYS[e.code]); this.onTouch('keys'); }
     });
     window.addEventListener('keyup', (e) => this.down.delete(KEYS[e.code]));
-    window.addEventListener('blur', () => this.release());
+    window.addEventListener('blur', () => this.down.clear()); // keys only: a thumb on the glass is still there
   }
 
   release() {
@@ -53,7 +55,8 @@ export default class Input {
   }
 
   drag(e) {
-    if (this.look?.id === e.pointerId) {
+    if (!this.move && !this.look && this.on && e.buttons) this.press(e); // the finger was lost and is back
+    else if (this.look?.id === e.pointerId) {
       this.turned += (e.clientX - this.look.x) * 0.006;
       this.look.x = e.clientX;
     } else if (this.move?.id === e.pointerId) {
@@ -88,7 +91,7 @@ export default class Input {
     if (this.move) {
       const [dx, dy] = [this.move.x - this.move.x0, this.move.y - this.move.y0];
       const d = Math.hypot(dx, dy);
-      const k = d < 6 ? 0 : clamp((d - 4) / (REACH - 4), 0, 1) / d;
+      const k = d < 6 ? 0 : clamp((d - 2) / (FULL - 2), 0, 1) / d;
       x = dx * k;
       y = -dy * k;
     }

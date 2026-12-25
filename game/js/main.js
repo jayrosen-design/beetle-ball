@@ -7,18 +7,19 @@ import Field from './field.js';
 import Ground from './ground.js';
 import Input from './input.js';
 import Items from './items.js';
-import {
-  Land, MOODS, POND, plan, sideOf,
-} from './level.js';
+import { Land, POND } from './land.js';
+import { MOODS, plan, sideOf } from './level.js';
 import steer from './pilot.js';
 import Sky from './sky.js';
 import Sound from './sound.js';
+import Suns from './suns.js';
 import Ui from './ui.js';
 import {
   clamp, damp, smooth,
 } from './util.js';
 
-const ROUND = 300; // seconds
+const ROUND = 240; // seconds
+const SUN = 6; // seconds for a golden sun
 const STARS = [1.5, 4, 9.3]; // metres
 const STORE = 'beetle-ball';
 
@@ -47,7 +48,8 @@ class Game {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(48, 1, 0.01, 400);
     this.sky = new Sky(renderer, this.scene, small ? 1024 : 2048);
-    this.scene.add(items.group, ground.group, beetle.holder);
+    this.suns = new Suns();
+    this.scene.add(items.group, ground.group, beetle.holder, this.suns.mesh);
     items.prepare(renderer);
 
     this.input = new Input(renderer.domElement, document.getElementById('stick'));
@@ -70,7 +72,6 @@ class Game {
     this.aim = new THREE.Vector3();
     this.time = 0;
     this.mode = 'title';
-    this.pilot = { wait: 0, stuck: 0, dodge: 0, seed: 1 };
     this.begin(Number(query.get('seed')) || 1 + Math.floor(Math.random() * 1e6), 'title');
   }
 
@@ -90,17 +91,21 @@ class Game {
     this.mode = mode;
     const { list } = this.items;
     const side = sideOf(seed);
-    const land = new Land(side);
+    const land = Land.of(side);
     const water = { ...POND, x: POND.x * side };
     const p = plan(list, land, seed);
     this.start = p.start;
+    this.pilot = { wait: 0, stuck: 0, dodge: 0, seed: 1, climbs: p.climbs };
+    this.climbs = p.climbs.filter((c) => c.size > 0);
+    this.open = 0; // the largest gate passed so far
     this.field = new Field(this.items, land, water).fill(p);
     if (this.ball) { this.scene.remove(this.ball.mesh); this.ball.mesh.geometry.dispose(); this.ball.mesh.material.dispose(); }
     this.ball = new Ball(this.field, land, water, this.ground.soil);
     this.ball.reset(p.start);
     this.scene.add(this.ball.mesh);
-    const decks = this.field.things.filter((t) => ['flower_bed', 'raised_bed', 'picnic_blanket'].includes(t.k.id)).map((t) => ({ x: t.x, z: t.z, rot: t.rot, w: t.k.dims[0] * t.scale, d: t.k.dims[2] * t.scale }));
-    this.ground.build(land, side, decks, small ? 64 : 92);
+    this.suns.begin(this.field.things, p.climbs);
+    const things = this.field.things.map((t) => ({ k: t.k, x: t.x * side, z: t.z, rot: t.rot * side, scale: t.scale, on: t.on }));
+    this.ground.build(land, side, things, seed, small ? 64 : 92);
     this.mood = MOODS[query.has('mood') ? Number(query.get('mood')) : seed % MOODS.length];
     this.sky.set(this.mood, side);
     this.yaw = p.start.face;
@@ -123,6 +128,7 @@ class Game {
     this.sound.wake();
     this.begin(Number(query.get('seed')) || 1 + Math.floor(Math.random() * 1e6), mode);
     this.ui.begin(mode === 'play');
+    this.ui.suns(0, this.suns.list.length);
     this.ui.view('play');
     this.input.release();
     this.input.on = true;
@@ -174,7 +180,7 @@ class Game {
     keep();
     const { list } = this.items;
     this.ui.over({
-      title: ball.goalSize >= STARS[2] ? 'The whole farm!' : 'Time!', stars: STARS.filter((s) => ball.goalSize >= s).length, size: ball.goalSize, best, things: ball.count, kinds: ball.kinds.size, fresh: this.fresh.length, top: [...ball.kinds.keys()].sort((a, b) => list[b].need - list[a].need).slice(0, 5),
+      title: ball.goalSize >= STARS[2] ? 'The whole farm!' : 'Time!', stars: STARS.filter((s) => ball.goalSize >= s).length, size: ball.goalSize, best, things: ball.count, kinds: ball.kinds.size, fresh: this.fresh.length, suns: `${this.suns.found}/${this.suns.list.length}`, top: [...ball.kinds.keys()].sort((a, b) => list[b].need - list[a].need).slice(0, 5),
     });
     this.ui.view('over');
     document.getElementById('again').focus({ preventScroll: true });
@@ -222,6 +228,7 @@ class Game {
         ui.find(a.kind, fresh);
         sound.take(a.need / ball.size, k.voice);
         this.shake = Math.max(this.shake ?? 0, smooth(0.5, 1, a.need / ball.size) * 0.6);
+        if (k.id === 'golden_sun') { if (this.mode === 'play') this.left += SUN; ui.suns(this.suns.found, this.suns.list.length); ui.cheer(this.mode === 'play' ? `+${SUN} seconds` : 'A golden sun!'); sound.chime([79, 84, 88, 91, 96], 0.07, 0.16); this.beetle.cheer(1.1); }
         if (k.id === 'barn') { ui.cheer('The barn!'); sound.chime([60, 64, 67, 72, 76, 79, 84, 88], 0.08, 0.18); this.beetle.cheer(1.6); }
         if (this.want && this.want.kind === a.kind && this.want.have < this.want.want) {
           this.want.have += 1;
@@ -233,6 +240,12 @@ class Game {
         this.shake = 0.5 * clamp(b, 0.3, 1);
         if (c) ui.hint('Too big for now');
         this.hintOff = 1.6;
+      } else if (what === 'butt') {
+        sound.take(1, items.list[a.kind].voice);
+        sound.bump(1);
+        this.shake = 0.9;
+        ui.hint(`Mind the ${items.list[a.kind].name.toLowerCase()}!`);
+        this.hintOff = 1.8;
       } else if (what === 'land') sound.bump(clamp(a / 9, 0, 0.7));
       else if (what === 'splash' && a) sound.splash();
     });
@@ -245,10 +258,24 @@ class Game {
     const { x, y, turn, manual } = this.input.read(dt);
     this.yaw -= turn;
     // steering sideways also brings the view around
-    if (!manual) this.yaw -= x * (y < -0.3 ? 0.5 : 1) * dt * 1.7;
+    // a thumb held nearly straight ahead goes straight on
+    if (!manual) this.yaw -= Math.sign(x) * smooth(0.14, 0.95, Math.abs(x)) * (y < -0.3 ? 0.5 : 1) * dt * 1.7;
     if (Math.hypot(x, y) > 0.2) this.moved += dt;
     const [s, c] = [Math.sin(this.yaw), Math.cos(this.yaw)];
     return { x: s * y - c * x, z: c * y + s * x };
+  }
+
+  /** Says once when the ball has become big enough for the next ways up, naming the nearest. */
+  gates() {
+    const { ball } = this;
+    const now = this.climbs.filter((c) => c.size <= ball.size && c.size > this.open);
+    if (!now.length) return;
+    this.open = Math.max(...now.map((c) => c.size));
+    const far = (c) => Math.hypot(c.points[0][0] - ball.x, c.points[0][1] - ball.z);
+    const [{ name }] = now.sort((a, b) => far(a) - far(b));
+    this.ui.hint(`Big enough now: ${name}`);
+    this.hintOff = 3.2;
+    this.sound.chime([72, 79, 84], 0.09, 0.1);
   }
 
   coach(dt) {
@@ -268,6 +295,7 @@ class Game {
         this.clock += dt;
         this.wish(dt);
         this.coach(dt);
+        this.gates();
         const reached = this.ui.size(ball);
         if (reached !== null && this.clock > 1) this.sound.chime([76, 83], 0.07, 0.07);
         this.ui.dash(1 - ball.boostWait / 3.2);
@@ -293,8 +321,8 @@ class Game {
     else if (this.ended) this.yaw += dt * 0.25;
     const speed = Math.hypot(ball.vx, ball.vz) / ball.topSpeed;
     this.zoom = damp(this.zoom, clamp(speed, 0, 1.5), 2.5, dt);
-    const far = D * ((tall ? 3.7 : 3.9) + this.zoom * 0.35) * (this.mode === 'title' ? 1.12 : 1);
-    const high = D * (tall ? 2.9 : 2.25);
+    const far = D * ((tall ? 4.1 : 3.9) + this.zoom * 0.35) * (this.mode === 'title' ? 1.12 : 1);
+    const high = D * (tall ? 1.95 : 1.75); // low, so that what stands higher up is in view
     const [s, c] = [Math.sin(this.yaw), Math.cos(this.yaw)];
     // look a little ahead, and up more as the ball grows, so that what comes next is in view
     const k = now ? 1 : 1 - Math.exp(-14 * dt);
@@ -302,10 +330,21 @@ class Game {
     this.lead.x = ball.x;
     this.lead.z = ball.z;
     this.lead.y += (ball.y - this.lead.y) * (now ? 1 : 1 - Math.exp(-9 * dt));
-    const ahead = D * (tall ? 0.9 : 0.6);
-    this.aim.set(this.lead.x + s * ahead, this.lead.y + D * (tall ? 0.3 : 0.42), this.lead.z + c * ahead);
-    this.eye.set(this.lead.x - s * far, this.lead.y + high, this.lead.z - c * far);
-    this.eye.y = Math.max(this.eye.y, this.field.land.height(this.eye.x, this.eye.z) + D * 0.7, POND.level + D * 0.5);
+    const ahead = D * 1.6;
+    this.aim.set(this.lead.x + s * ahead, this.lead.y + D * (tall ? 0.72 : 0.7), this.lead.z + c * ahead);
+    const { land } = this.field;
+    // a bank or terrace between the eye and the ball: look down more steeply, up to nearly from above
+    let steep = high / far;
+    for (let i = 1; i <= 9; i += 1) {
+      const d = (far * i) / 10;
+      steep = Math.max(steep, (land.height(this.lead.x - s * d, this.lead.z - c * d) + D * 0.12 - this.lead.y) / Math.max(D * 0.2, d - D * 0.15));
+    }
+    const slant = Math.min(1.36, Math.atan(steep));
+    this.slant = now || !this.slant ? slant : damp(this.slant, slant, slant > this.slant ? 7 : 2.5, dt);
+    const long = Math.hypot(far, high);
+    const back = Math.cos(this.slant) * long;
+    this.eye.set(this.lead.x - s * back, this.lead.y + Math.sin(this.slant) * long, this.lead.z - c * back);
+    this.eye.y = Math.max(this.eye.y, land.height(this.eye.x, this.eye.z) + D * 0.7, POND.level + D * 0.5);
     if (this.mode === 'title') this.aim.y -= D * (tall ? 1.2 : 0.95); // room for the buttons below
     camera.position.lerp(this.eye, k);
     camera.position.x = this.eye.x;
@@ -327,6 +366,7 @@ class Game {
     ball.draw(items, dt);
     items.flush();
     this.ground.update(this.time, ball, this.mood.wet ?? 0, this.yaw);
+    this.suns.update(this.time, ball.size);
     this.sky.update(this.time, ball, camera);
     this.renderer.render(this.scene, camera);
   }
@@ -335,11 +375,11 @@ class Game {
     const real = Math.min(0.1, (now - (this.then ?? now)) / 1000);
     this.then = now;
     if (this.held || document.hidden) return;
-    const dt = Math.min(real, 1 / 20);
-    this.time += dt;
-    this.step(dt);
-    this.follow(dt);
-    this.draw(dt);
+    // a slow device draws fewer frames, but the ball rolls just as fast
+    const parts = Math.max(1, Math.ceil(real * 30 - 0.01));
+    for (let i = 0; i < parts; i += 1) { this.time += real / parts; this.step(real / parts); }
+    this.follow(real);
+    this.draw(real);
     this.adapt(real);
   }
 

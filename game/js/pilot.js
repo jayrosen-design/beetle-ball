@@ -1,5 +1,5 @@
 // Plays by itself: behind the title screen, and for testing.
-import { EDGE } from './level.js';
+import { EDGE } from './land.js';
 
 /** Heads for the thing that gives the most for the way there, with a person's slips. */
 export default function steer(ball, field, state, dt, able) {
@@ -35,7 +35,7 @@ export default function steer(ball, field, state, dt, able) {
     s.aim = null;
     const reach = ball.size * 34 + 1;
     field.around(ball.x, ball.z, reach, (t) => {
-      if (!t.live || t.need > ball.grab * 0.98 || t.need < ball.size * 0.12 || s.avoid.has(t) || t.y > ball.y + ball.size * 0.35 || Math.hypot(t.x, t.z) > EDGE + ball.size * 0.3) return;
+      if (!t.live || t.need > ball.grab * 0.98 || t.need < ball.size * 0.12 || s.avoid.has(t) || Math.abs(t.y - ball.y) > ball.size * (t.y > ball.y ? 0.35 : 1.4) || Math.hypot(t.x, t.z) > EDGE + ball.size * 0.3) return;
       const d = Math.hypot(t.x - ball.x, t.z - ball.z);
       const turn = ((t.x - ball.x) * ball.vx + (t.z - ball.z) * ball.vz) / (d * ball.topSpeed + 1e-6);
       const v = (t.need / ball.size) ** 1.7 / (d / ball.size + 1.2 - turn * 0.6) * (1 + (1 - able) * Math.random() * 2);

@@ -66,6 +66,8 @@ export default class Ui {
     return reached;
   }
 
+  suns(n, all) { this.put('suns', `${n}/${all}`); }
+
   clock(left) {
     const s = Math.max(0, Math.ceil(left));
     const text = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -140,6 +142,7 @@ export default class Ui {
     $('overThings').textContent = r.things;
     $('overKinds').textContent = r.kinds;
     $('overNew').textContent = r.fresh;
+    $('overSuns').textContent = r.suns;
     $('overTop').replaceChildren(...r.top.map((k) => { const i = document.createElement('i'); i.className = 'icon'; i.title = this.list[k].name; return this.icon(i, k); }));
   }
 

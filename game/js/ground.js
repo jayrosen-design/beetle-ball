@@ -1,18 +1,39 @@
 // The land as you see it: grass, soil and gravel that stay sharp at every ball size, living grass, and the pond.
 import * as THREE from 'three';
-import { HALF, POND, paintGround } from './level.js';
+import { HALF, POND } from './land.js';
+import paint from './paint.js';
 import { clamp } from './util.js';
 
-const COMMON = /* glsl */`
-uniform sampler2D uSplat;
-uniform sampler2D uGrass;
-uniform vec4 uBall; // place and radius
-uniform float uTime;
-`;
+const GARDEN = 40; // metres across: this part is painted finer
 
 const HASH = /* glsl */`
 float hash1(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 vec2 hash2(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+float cloud(vec2 p) { vec2 i = floor(p), f = p - i; f *= f * (3.0 - 2.0 * f); return mix(mix(hash1(i), hash1(i + vec2(1.0, 0.0)), f.x), mix(hash1(i + vec2(0.0, 1.0)), hash1(i + vec2(1.0)), f.x), f.y); }
+`;
+
+const COMMON = /* glsl */`
+uniform sampler2D uLay; uniform sampler2D uLayFine; // red gravel, green soil, blue dry grass
+uniform sampler2D uTint; uniform sampler2D uTintFine;
+uniform sampler2D uGrass;
+uniform vec4 uBall; // place and radius
+uniform float uTime;
+vec3 painted(sampler2D all, sampler2D fine, vec2 p, vec3 none) {
+  float out1 = max(abs(p.x), abs(p.y));
+  if (out1 > ${HALF.toFixed(1)}) return none;
+  float k = smoothstep(${(GARDEN / 2).toFixed(1)}, ${(GARDEN / 2 - 1.5).toFixed(1)}, out1);
+  vec3 c = k < 1.0 ? textureLod(all, p / ${(HALF * 2).toFixed(1)} + 0.5, 0.0).rgb : vec3(0.0);
+  return k > 0.0 ? mix(c, textureLod(fine, p / ${GARDEN.toFixed(1)} + 0.5, 0.0).rgb, k) : c;
+}
+/** How the grass changes from place to place, over metres and over tens of metres. */
+vec3 meadow(vec2 p, vec3 lay, vec3 tint) {
+  float a = cloud(p * 0.09 + 7.0), b = cloud(p * 0.31 + 3.0), c = cloud(p.yx * 1.1);
+  vec3 g = mix(vec3(0.090, 0.150, 0.036), vec3(0.155, 0.205, 0.052), a * 0.75 + b * 0.25);
+  g = mix(g, vec3(0.070, 0.135, 0.052), smoothstep(0.55, 0.85, b) * 0.6);
+  g *= 0.82 + 0.3 * c;
+  g = mix(g, dot(g, vec3(0.3, 0.6, 0.1)) * vec3(1.75, 1.32, 0.45), lay.b * 0.72);
+  return g * tint * tint * 4.0;
+}
 `;
 
 function picture(url, loader) {
@@ -37,97 +58,172 @@ export default class Ground {
     this.soil = soil;
     this.group = new THREE.Group();
     this.shared = {
-      uSplat: { value: null }, uGrass: { value: grass }, uSoil: { value: soil }, uGravel: { value: gravel }, uBall: { value: new THREE.Vector4() }, uTime: { value: 0 }, uOct: { value: 0 }, uTile: { value: 0 }, uWet: { value: 0 }, uLand: { value: null }, uLevel: { value: POND.level }, uMid: { value: new THREE.Vector2() },
+      uLay: { value: null }, uLayFine: { value: null }, uTint: { value: null }, uTintFine: { value: null }, uGrass: { value: grass }, uSoil: { value: soil }, uGravel: { value: gravel }, uBall: { value: new THREE.Vector4() }, uTime: { value: 0 }, uOct: { value: 0 }, uTile: { value: 0 }, uWet: { value: 0 }, uLand: { value: null }, uGrid: { value: null }, uFrom: { value: null }, uLevel: { value: POND.level }, uMid: { value: new THREE.Vector2() },
     };
+    this.look = this.surfaceLook();
+    this.wet = this.waterLook();
+    this.shapes = {}; // the land and the water for each side, made once
   }
 
   // ---- the surface ----
 
-  build(land, side, decks, blades) {
-    this.clear();
-    const { n, cell, half, h } = land;
-    const g = new THREE.PlaneGeometry(1, 1, n - 1, n - 1);
-    const p = g.attributes.position;
-    const nor = g.attributes.normal;
-    const o = [0, 0, 0];
-    for (let j = 0; j < n; j += 1) {
-      for (let i = 0; i < n; i += 1) {
-        const [x, z] = [i * cell - half, j * cell - half];
-        p.setXYZ(j * n + i, x, h[j * n + i], z);
-        land.normal(x, z, o);
-        nor.setXYZ(j * n + i, ...o);
-      }
-    }
-
-    const splat = new THREE.CanvasTexture(paintGround(1024, side, decks));
-    splat.flipY = false;
-    splat.generateMipmaps = false;
-    splat.minFilter = THREE.LinearFilter;
-    this.shared.uSplat.value = splat;
-    const map = new THREE.DataTexture(h, n, n, THREE.RedFormat, THREE.FloatType);
-    map.needsUpdate = true;
-    this.shared.uLand.value = map;
-
-    // in squares, so that what lies behind the view is not drawn
-    const look = this.surfaceLook();
-    const parts = 5;
-    const wide = (n - 1) / parts;
-    for (let b = 0; b < parts; b += 1) {
-      for (let a = 0; a < parts; a += 1) {
-        const index = [];
-        for (let j = b * wide; j < (b + 1) * wide; j += 1) for (let i = a * wide; i < (a + 1) * wide; i += 1) { const o0 = j * n + i; index.push(o0, o0 + n, o0 + 1, o0 + n, o0 + n + 1, o0 + 1); }
-        const q = new THREE.BufferGeometry();
-        q.setAttribute('position', p);
-        q.setAttribute('normal', nor);
-        q.setIndex(index);
-        const half2 = (wide * cell) / 2;
-        q.boundingSphere = new THREE.Sphere(new THREE.Vector3((a * 2 + 1) * half2 - half, 4, (b * 2 + 1) * half2 - half), half2 * 1.6);
-        const mesh = new THREE.Mesh(q, look);
-        mesh.receiveShadow = true;
-        this.group.add(mesh);
-      }
-    }
-    this.pond(side);
-    if (blades) this.lawn(blades, land);
+  /** side: 1, or -1 for the mirrored farm. things: everything placed, in the frame of the unmirrored farm. */
+  build(land, side, things, seed, blades) {
+    this.shapes[side] ??= this.shape(land);
+    const { squares, map, water } = this.shapes[side];
+    const u = this.shared;
+    [['uLay', 'uTint', HALF * 2], ['uLayFine', 'uTintFine', GARDEN]].forEach(([a, b, span]) => {
+      paint(span, 1024, side, things, seed).forEach((canvas, i) => {
+        const t = new THREE.CanvasTexture(canvas);
+        t.flipY = false;
+        t.generateMipmaps = false;
+        t.minFilter = THREE.LinearFilter;
+        u[i ? b : a].value?.dispose();
+        u[i ? b : a].value = t;
+      });
+    });
+    u.uLand.value = map;
+    u.uGrid.value = land.grids.map((g) => new THREE.Vector4(g.x0, g.z0, g.cell, g.nx));
+    u.uFrom.value = land.grids.map((g) => new THREE.Vector2(g.nz, g.from));
+    this.group.clear();
+    this.group.add(...squares, water);
+    if (blades) { this.grass ??= this.lawn(blades, land.grids.length); this.group.add(this.grass); }
   }
 
-  clear() {
-    this.group.children.forEach((m) => { m.geometry.dispose(); m.material.dispose(); });
-    this.group.clear();
-    this.shared.uSplat.value?.dispose();
-    this.shared.uLand.value?.dispose();
+  /** Meshes for the land, in squares so that what lies behind the view is not drawn; its heights for the grass; and the water in its hollows. */
+  shape(land) {
+    const squares = [];
+    const pool = { at: [], deep: [], index: [] };
+    let count = 0;
+    land.grids.forEach((grid, level) => { const g = grid; g.from = count; count += g.nx * g.nz; if (level > 3) throw new Error('too many grids'); });
+    const rows = Math.ceil(count / 256);
+    const data = new Float32Array(256 * rows * 2);
+    const o = [0, 0, 0];
+    land.grids.forEach((g, level) => {
+      const { nx, nz, cell, h } = g;
+      const p = new Float32Array(nx * nz * 3);
+      const nor = new Float32Array(nx * nz * 3);
+      for (let j = 0; j < nz; j += 1) {
+        for (let i = 0; i < nx; i += 1) {
+          const k = j * nx + i;
+          const [x, z] = [g.x0 + i * cell, g.z0 + j * cell];
+          p.set([x, h[k], z], k * 3);
+          land.normal(x, z, o);
+          nor.set(o, k * 3);
+          data[(g.from + k) * 2] = h[k];
+          [, data[(g.from + k) * 2 + 1]] = o;
+        }
+      }
+      const position = new THREE.BufferAttribute(p, 3);
+      const normal = new THREE.BufferAttribute(nor, 3);
+      const wide = level === 0 ? 40 : 32; // cells across a square
+      for (let b = 0; b < nz - 1; b += wide) {
+        for (let a = 0; a < nx - 1; a += wide) {
+          const index = [];
+          const box = new THREE.Box3();
+          for (let j = b; j < Math.min(b + wide, nz - 1); j += 1) {
+            for (let i = a; i < Math.min(a + wide, nx - 1); i += 1) {
+              const [mx, mz] = [g.x0 + (i + 0.5) * cell, g.z0 + (j + 0.5) * cell];
+              if (land.grid(mx, mz) === g) { // else a finer grid covers it
+                const k = j * nx + i;
+                index.push(k, k + nx, k + 1, k + nx, k + nx + 1, k + 1);
+                const hs = [h[k], h[k + 1], h[k + nx], h[k + nx + 1]];
+                box.expandByPoint(new THREE.Vector3(mx - cell / 2, Math.min(...hs), mz - cell / 2)).expandByPoint(new THREE.Vector3(mx + cell / 2, Math.max(...hs), mz + cell / 2));
+                if (Math.min(...hs) < POND.level) {
+                  const n = pool.at.length / 3;
+                  [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(([u, v], c) => { pool.at.push(mx + (u - 0.5) * cell, 0, mz + (v - 0.5) * cell); pool.deep.push(POND.level - hs[c]); });
+                  pool.index.push(n, n + 2, n + 1, n + 2, n + 3, n + 1);
+                }
+              }
+            }
+          }
+          if (index.length) {
+            const q = new THREE.BufferGeometry();
+            q.setAttribute('position', position);
+            q.setAttribute('normal', normal);
+            q.setIndex(index);
+            q.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+            const mesh = new THREE.Mesh(q, this.look);
+            mesh.receiveShadow = true;
+            squares.push(mesh);
+          }
+        }
+      }
+    });
+    const map = new THREE.DataTexture(data, 256, rows, THREE.RGFormat, THREE.FloatType);
+    map.needsUpdate = true;
+    const w = new THREE.BufferGeometry();
+    w.setAttribute('position', new THREE.Float32BufferAttribute(pool.at, 3));
+    w.setAttribute('normal', new THREE.Float32BufferAttribute(pool.at.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    w.setAttribute('aDeep', new THREE.Float32BufferAttribute(pool.deep, 1));
+    w.setIndex(pool.index);
+    const water = new THREE.Mesh(w, this.wet);
+    water.position.y = POND.level;
+    water.receiveShadow = true;
+    return { squares, map, water };
   }
 
   surfaceLook() {
     const m = new THREE.MeshStandardMaterial({ roughness: 1 });
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.shared);
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position;');
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAt; varying vec3 vUp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position; vUp = normal;');
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', `#include <common>\n${COMMON}
+        .replace('#include <common>', `#include <common>\n${HASH}${COMMON}
           uniform sampler2D uSoil; uniform sampler2D uGravel; uniform float uTile; uniform float uWet; uniform float uLevel;
-          varying vec3 vAt;
-          vec3 zoomed(sampler2D t, float size) {
-            float k = floor(uTile);
-            return mix(texture2D(t, vAt.xz / (size * exp2(k))).rgb, texture2D(t, vAt.xz / (size * exp2(k + 1.0))).rgb, smoothstep(0.0, 1.0, uTile - k));
+          varying vec3 vAt; varying vec3 vUp;
+          // two pieces of the picture, turned and shifted from spot to spot, so that it never shows its repeat
+          vec3 loose(sampler2D t, vec2 uv, vec2 dx, vec2 dy, float spot) {
+            float i = floor(spot), f = spot - i;
+            vec3 a = textureGrad(t, uv + sin(vec2(3.0, 7.0) * i) * 3.0, dx, dy).rgb;
+            vec3 b = textureGrad(t, uv + sin(vec2(3.0, 7.0) * (i + 1.0)) * 3.0, dx, dy).rgb;
+            return mix(a, b, smoothstep(0.2, 0.8, f - 0.15 * dot(a - b, vec3(1.0))));
+          }
+          vec3 zoomed(sampler2D t, vec2 at, vec2 dx, vec2 dy, float size) {
+            float k = floor(uTile), f = smoothstep(0.25, 0.75, uTile - k);
+            float s = 1.0 / (size * exp2(k));
+            vec2 uv = at * s;
+            float spot = cloud(uv * 0.37) * 9.0;
+            vec3 c = f < 1.0 ? loose(t, uv, dx * s, dy * s, spot) : vec3(0.0);
+            return f > 0.0 ? mix(c, loose(t, uv * 0.5, dx * s * 0.5, dy * s * 0.5, cloud(uv * 0.19 + 5.0) * 9.0), f) : c;
           }`)
         .replace('#include <map_fragment>', /* glsl */`
-          vec3 grass = zoomed(uGrass, 0.3);
-          vec3 soil = zoomed(uSoil, 0.3);
-          vec3 gravel = zoomed(uGravel, 0.24);
-          vec3 wide = texture2D(uGrass, vAt.xz / 37.0, 3.0).rgb;
-          vec3 wide2 = texture2D(uGrass, vAt.zx / 11.3, 3.5).rgb;
-          float vary = dot(wide + wide2, vec3(0.5));
-          vec2 su = vAt.xz / ${(HALF * 2).toFixed(1)} + 0.5;
-          vec3 lay = abs(su.x - 0.5) < 0.5 && abs(su.y - 0.5) < 0.5 ? texture2D(uSplat, su).rgb : vec3(0.0, 0.0, 0.7);
-          float lumS = dot(soil, vec3(0.6));
-          float lumG = dot(gravel, vec3(0.4));
-          grass = mix(vec3(dot(grass, vec3(0.3, 0.6, 0.1))), grass, 0.8) * mix(0.72, 1.3, smoothstep(0.12, 0.5, vary));
-          grass = mix(grass, dot(grass, vec3(0.3, 0.6, 0.1)) * vec3(1.42, 1.22, 0.42), lay.b * 0.62);
-          float kS = smoothstep(0.32, 0.62, lay.g + (lumS - 0.12) * 0.7);
-          float kG = smoothstep(0.38, 0.66, lay.r + (lumG - 0.18) * 0.6);
-          vec3 c = mix(grass, soil, kS);
-          c = mix(c, gravel, kG);
+          vec3 dx = dFdx(vAt), dy = dFdy(vAt); // taken here, where every pixel passes
+          vec3 lay = painted(uLay, uLayFine, vAt.xz, vec3(0.0, 0.0, 0.7));
+          vec3 tint = painted(uTint, uTintFine, vAt.xz, vec3(0.5));
+          vec3 up = normalize(vUp);
+          float bank = smoothstep(0.86, 0.72, up.y + (cloud(vAt.xz * 5.0 + vAt.y * 3.0) - 0.5) * 0.16); // steep ground is bare earth and stone
+          bank *= smoothstep(uLevel - 0.1, uLevel + 0.1, vAt.y);
+          vec3 grass = zoomed(uGrass, vAt.xz, dx.xz, dy.xz, 0.3);
+          float lumT = dot(grass, vec3(0.3, 0.6, 0.1));
+          vec3 g = meadow(vAt.xz, lay, tint);
+          grass = g * (0.35 + lumT * 5.2) * mix(vec3(1.0), grass / max(lumT, 0.01), 0.25);
+          float kS = 0.0, kG = 0.0, lumS = 0.12;
+          vec3 c = grass;
+          vec3 warm = tint * 2.0;
+          if (lay.g > 0.03) {
+            vec3 soil = zoomed(uSoil, vAt.xz, dx.xz, dy.xz, 0.3);
+            lumS = dot(soil, vec3(0.6));
+            kS = smoothstep(0.32, 0.62, lay.g + (lumS - 0.12) * 0.7 + (cloud(vAt.xz * 1.7) - 0.5) * 0.3);
+            c = mix(c, soil * mix(0.8, 1.25, cloud(vAt.xz * 0.6 + 20.0)) * warm, kS);
+          }
+          if (lay.r > 0.03) {
+            vec3 gravel = zoomed(uGravel, vAt.xz, dx.xz, dy.xz, 0.24);
+            kG = smoothstep(0.38, 0.66, lay.r + (dot(gravel, vec3(0.4)) - 0.18) * 0.6 + (cloud(vAt.xz * 2.3 + 9.0) - 0.5) * 0.24);
+            c = mix(c, gravel * mix(0.82, 1.15, cloud(vAt.xz * 0.45)) * warm, kG);
+          }
+          if (bank > 0.01) {
+            bool east = abs(up.x) > abs(up.z);
+            vec2 wall = east ? vAt.zy : vAt.xy;
+            vec2 wx = east ? dx.zy : dx.xy, wy = east ? dy.zy : dy.xy;
+            vec3 rock = zoomed(uGravel, wall, wx, wy, 0.42) * vec3(0.72, 0.62, 0.5);
+            vec3 earth = zoomed(uSoil, wall, wx, wy, 0.42) * vec3(1.35, 1.2, 1.05);
+            float bed = cloud(vec2(wall.x * 0.7, wall.y * 4.5 + cloud(wall * 1.3) * 2.0)); // in layers
+            rock = mix(earth, rock, smoothstep(0.42, 0.6, bed)) * (0.7 + 0.6 * cloud(wall * vec2(2.0, 8.0)));
+            rock = mix(rock, g * 0.9, smoothstep(0.62, 0.8, cloud(wall * 1.9 + 31.0)) * 0.7); // moss
+            c = mix(c, rock * warm, bank);
+            kG = max(kG, bank);
+          }
           float under = smoothstep(uLevel + 0.12, uLevel - 0.02, vAt.y);
           c *= 1.0 - 0.5 * under;
           c *= 1.0 - uWet * mix(0.12, 0.45, max(kS, kG));
@@ -141,7 +237,8 @@ export default class Ground {
           vec3 sx = dFdx(-vViewPosition); vec3 sy = dFdy(-vViewPosition);
           vec3 r1 = cross(sy, normal); vec3 r2 = cross(normal, sx);
           float det = dot(sx, r1);
-          float k = 0.006 * length(vViewPosition) * mix(1.0, 1.7, max(kS, kG));
+          float dist = length(vViewPosition);
+          float k = 0.006 * dist * mix(1.0, 1.7, max(kS, kG)) * smoothstep(70.0, 12.0, dist / uBall.w); // from afar it would only flicker
           normal = normalize(abs(det) * normal - sign(det) * (dFdx(l) * r1 + dFdy(l) * r2) * k);
         }`);
     };
@@ -150,7 +247,7 @@ export default class Ground {
 
   // ---- grass: one square of tufts that travels with the ball, in two sizes that take over from each other ----
 
-  lawn(N, land) {
+  lawn(N, grids) {
     const g = new THREE.InstancedBufferGeometry();
     const pos = [];
     const blade = [];
@@ -171,15 +268,25 @@ export default class Ground {
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.shared);
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\n${COMMON}${HASH}
+        .replace('#include <common>', `#include <common>\n${HASH}${COMMON}
           attribute float aBlade; attribute vec3 aCell;
-          uniform vec2 uMid; uniform sampler2D uLand; uniform float uOct; uniform float uLevel;
+          uniform vec2 uMid; uniform highp sampler2D uLand; uniform vec4 uGrid[${grids}]; uniform vec2 uFrom[${grids}]; uniform float uOct; uniform float uLevel;
           varying vec3 vTone;
-          float landAt(vec2 p) {
-            vec2 u = (p + ${land.half.toFixed(1)}) / ${land.cell.toFixed(3)};
-            ivec2 i = ivec2(floor(u)); vec2 f = u - vec2(i);
-            float a = texelFetch(uLand, i, 0).r, b = texelFetch(uLand, i + ivec2(1, 0), 0).r, c = texelFetch(uLand, i + ivec2(0, 1), 0).r, d = texelFetch(uLand, i + ivec2(1), 0).r;
-            return f.x + f.y < 1.0 ? a + (b - a) * f.x + (c - a) * f.y : d + (c - d) * (1.0 - f.x) + (b - d) * (1.0 - f.y);
+          vec2 stored(int at) { return texelFetch(uLand, ivec2(at & 255, at >> 8), 0).rg; }
+          /** Height of the land, and how level it is. */
+          vec2 landAt(vec2 p) {
+            for (int n = 0; n < ${grids}; n += 1) {
+              vec4 g = uGrid[n];
+              vec2 u = (p - g.xy) / g.z;
+              if (n == ${grids - 1} || (u.x >= 0.0 && u.y >= 0.0 && u.x < g.w - 1.0 && u.y < uFrom[n].x - 1.0)) {
+                u = clamp(u, vec2(0.0), vec2(g.w, uFrom[n].x) - 1.01);
+                ivec2 i = ivec2(floor(u)); vec2 f = u - vec2(i);
+                int w = int(g.w); int o = int(uFrom[n].y) + i.y * w + i.x;
+                vec2 a = stored(o), b = stored(o + 1), c = stored(o + w), d = stored(o + w + 1);
+                return f.x + f.y < 1.0 ? a + (b - a) * f.x + (c - a) * f.y : d + (c - d) * (1.0 - f.x) + (b - d) * (1.0 - f.y);
+              }
+            }
+            return vec2(0.0);
           }`)
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);')
         .replace('#include <begin_vertex>', /* glsl */`
@@ -191,15 +298,17 @@ export default class Ground {
           vec2 id = aCell.xy + ${N.toFixed(1)} * floor((mid - aCell.xy) / ${N.toFixed(1)} + 0.5);
           vec2 rnd = hash2(id + oct * 17.0);
           vec2 root = (id + rnd) * gap;
-          vec3 lay = texture2D(uSplat, root / ${(HALF * 2).toFixed(1)} + 0.5).rgb;
+          vec3 lay = painted(uLay, uLayFine, root, vec3(0.0, 0.0, 0.7));
+          vec3 tint = painted(uTint, uTintFine, root, vec3(0.5));
           float bare = max(smoothstep(0.3, 0.12, max(lay.r, lay.g)), 0.0);
           float tall = mix(0.05, 0.46, smoothstep(0.2, 0.9, lay.b));
           float rnd3 = hash1(id * 1.7 + 3.1 + oct);
           float high = min(unit * mix(0.34, 0.62, rnd3) * (1.0 + 0.5 * lay.b), tall * (0.6 + 0.6 * rnd3));
           high *= bare * share * smoothstep(11.0, 7.0, length(root - uMid) / unit) * smoothstep(0.03, 0.12, high / unit);
-          high *= step(rnd.x * 0.6 + rnd.y * 0.4, 0.45 + 0.5 * lay.b + 0.35 * textureLod(uGrass, root / 9.0, 5.0).g);
-          float y = landAt(root);
-          high *= step(uLevel + 0.02, y);
+          high *= step(rnd.x * 0.6 + rnd.y * 0.4, 0.45 + 0.5 * lay.b + 0.24 * cloud(root * 0.8));
+          vec2 land = landAt(root);
+          float y = land.x;
+          high *= step(uLevel + 0.02, y) * smoothstep(0.74, 0.88, land.y);
           float turn = (rnd3 + aBlade * 0.27) * 6.2832;
           vec2 dir = vec2(cos(turn), sin(turn));
           float t = position.y;
@@ -214,9 +323,8 @@ export default class Ground {
           high *= 1.0 - 0.75 * press;
           transformed.xz += dir * position.x * wide + (dir * (aBlade - 1.5) * 0.12 * unit * 0.4) + lean * high * t * t;
           transformed.y += high * t * (1.0 - 0.25 * dot(lean, lean) * t);
-          vec3 tone = textureLod(uGrass, root / 11.3, 5.0).rgb * 0.5 + textureLod(uGrass, root / 37.0, 5.0).rgb * 0.5;
-          tone = mix(vec3(dot(tone, vec3(0.3, 0.6, 0.1))), tone, 0.8);
-          vTone = tone * mix(0.62, 1.75, t) * (0.8 + 0.45 * rnd.y);
+          vec3 tone = meadow(root, lay, tint);
+          vTone = tone * mix(0.6, 1.9, t) * (0.75 + 0.5 * rnd.y);
           vTone = mix(vTone, vTone * vec3(1.42, 1.12, 0.7), clamp(lay.b * 0.7 + (rnd3 - 0.6) * 0.5, 0.0, 1.0));`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vTone;')
@@ -226,23 +334,23 @@ export default class Ground {
     const mesh = new THREE.Mesh(g, m);
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;
-    this.grass = mesh;
-    this.group.add(mesh);
+    return mesh;
   }
 
   // ---- water ----
 
-  pond(side) {
-    const g = new THREE.CircleGeometry(POND.r + 1.2, 48).rotateX(-Math.PI / 2);
-    const m = new THREE.MeshStandardMaterial({
-      color: '#3b8a8c', roughness: 0.06, metalness: 0.0, transparent: true, opacity: 0.8, envMapIntensity: 1.6,
-    });
+  waterLook() {
+    const m = new THREE.MeshStandardMaterial({ color: '#2f7f84', roughness: 0.06, metalness: 0.0, transparent: true, envMapIntensity: 1.6 });
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.shared);
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = (modelMatrix * vec4(position, 1.0)).xz;');
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aDeep; varying float vDeep; varying vec2 vAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position.xz; vDeep = aDeep;');
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', `#include <common>\n${COMMON}\nvarying vec2 vAt;
+        .replace('#include <common>', `#include <common>\n${HASH}
+          uniform vec4 uBall; uniform float uTime; varying float vDeep; varying vec2 vAt;
           vec2 ripple(vec2 p, float t) { return vec2(cos(p.x * 3.1 + p.y * 1.7 + t) + 0.7 * cos(p.x * 5.3 - p.y * 4.1 - t * 1.4) + 0.5 * cos(p.x * 11.0 + p.y * 9.0 + t * 2.1), sin(p.y * 3.7 - p.x * 1.3 + t * 1.1) + 0.7 * sin(p.y * 6.1 + p.x * 3.3 + t * 1.6) + 0.5 * sin(p.y * 12.0 - p.x * 8.0 - t * 1.9)); }`)
+        .replace('#include <map_fragment>', /* glsl */`
+          float foam = smoothstep(0.07, 0.0, vDeep + (cloud(vAt * 6.0 + uTime * 0.2) - 0.5) * 0.08);
+          diffuseColor.rgb = mix(mix(vec3(0.10, 0.32, 0.26), vec3(0.018, 0.12, 0.15), smoothstep(0.0, 0.7, vDeep)), vec3(0.75, 0.85, 0.82), foam * 0.7);`)
         .replace('#include <normal_fragment_maps>', /* glsl */`{
           vec2 r = ripple(vAt * 1.1, uTime * 1.2) * 0.035;
           vec2 off = vAt - uBall.xz;
@@ -251,12 +359,9 @@ export default class Ground {
           normal = normalize((viewMatrix * vec4(normalize(vec3(r.x, 1.0, r.y)), 0.0)).xyz);
         }`)
         .replace('#include <opaque_fragment>', `float edge = 1.0 - abs(dot(normal, normalize(vViewPosition)));
-          diffuseColor.a = mix(0.55, 0.96, smoothstep(0.1, 0.9, edge));\n#include <opaque_fragment>`);
+          diffuseColor.a = mix(0.5, 0.96, smoothstep(0.1, 0.9, edge)) * smoothstep(-0.02, 0.16, vDeep) + foam * 0.35;\n#include <opaque_fragment>`);
     };
-    const mesh = new THREE.Mesh(g, m);
-    mesh.position.set(POND.x * side, POND.level, POND.z);
-    mesh.receiveShadow = true;
-    this.group.add(mesh);
+    return m;
   }
 
   update(time, ball, wet, yaw) {

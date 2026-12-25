@@ -105,12 +105,12 @@ await Promise.all([
     check('nothing cut off', !(await small()).length && !(await cut()).length, [...await small(), ...await cut()].join());
     await page.click('#restart');
     const e = await run(0.1);
-    check('start over begins anew', await view() === 'play' && e.count === 0 && e.left > 299);
+    check('start over begins anew', await view() === 'play' && e.count === 0 && e.left > 239);
     await page.keyboard.press('Escape');
     await page.click('#quit');
     await page.click('#free');
     const f = await run(6);
-    check('free roll has no clock', f.left === 300 && await page.evaluate(() => document.getElementById('clock').hidden));
+    check('free roll has no clock', f.left === 240 && await page.evaluate(() => document.getElementById('clock').hidden));
   }),
   visit('landscape', phone({ width: 740, height: 340 }), async ({ page, run, shot, small, cut }) => {
     check('title fits', !(await small()).length && !(await cut()).length, [...await small(), ...await cut()].join());

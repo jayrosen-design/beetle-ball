@@ -15,9 +15,10 @@ await page.waitForFunction(() => document.body.dataset.view === 'title', null, {
 console.log(`ready after ${((Date.now() - t0) / 1000).toFixed(1)} s here`);
 const s = await page.context().newCDPSession(page);
 await page.evaluate(async () => { const { default: steer } = await import('/js/pilot.js'); const g = window.beetleBall; document.getElementById('play').click(); g.auto = (o, dt) => steer(o.ball, o.field, o.pilot, dt, 0.8); });
-for (const at of [2, 60, 130, 200, 260]) { // eslint-disable-line no-restricted-syntax
+const SPOTS = [[0.05, 1.2, 2.6], [0.3, 3.7, -3.4], [1, -2, -20], [3, 0, 20], [8, 20, 20]]; // ball size and place
+for (const spot of SPOTS) { // eslint-disable-line no-restricted-syntax
   await s.send('Emulation.setCPUThrottlingRate', { rate: 1 }); // eslint-disable-line no-await-in-loop
-  await page.evaluate((t) => { const g = window.beetleBall; while (g.clock < t && !g.ended) { g.time += 1 / 60; g.step(1 / 60); g.follow(1 / 60); } for (let i = 0; i < 5; i += 1) g.draw(1 / 60); }, at); // eslint-disable-line no-await-in-loop
+  await page.evaluate(([size, x, z]) => { const g = window.beetleBall; const b = g.ball; b.volume = size ** 3; b.size = size; b.x = x * g.field.land.side; b.z = z; b.y = g.field.floor(b.x, b.z) + size; for (let i = 0; i < 40; i += 1) { g.time += 1 / 60; g.step(1 / 60); } g.follow(1, true); for (let i = 0; i < 5; i += 1) g.draw(1 / 60); }, spot); // eslint-disable-line no-await-in-loop
   await s.send('Emulation.setCPUThrottlingRate', { rate: Number(slow) }); // eslint-disable-line no-await-in-loop
   console.log(await page.evaluate(() => { // eslint-disable-line no-await-in-loop
     const g = window.beetleBall;
@@ -38,7 +39,7 @@ for (const at of [2, 60, 130, 200, 260]) { // eslint-disable-line no-restricted-
     const mid = (l) => [...l].sort((x, y) => x - y)[Math.floor(l.length / 2)].toFixed(1);
     const top = (l) => [...l].sort((x, y) => x - y)[Math.floor(l.length * 0.95)].toFixed(1);
     const all = time.play.map((v, i) => v + time.draw[i] + time.choose[i]);
-    return `${g.clock.toFixed(0)}s ball ${(g.ball.size * 100).toFixed(0)}cm: whole ${mid(all)} ms (slow frames ${top(all)}) = play ${mid(time.play)} + choose ${mid(time.choose)} + send to graphics ${mid(time.draw)}; calls ${g.renderer.info.render.calls}, triangles ${(g.renderer.info.render.triangles / 1000).toFixed(0)}k`;
+    return `ball ${(g.ball.size * 100).toFixed(0)}cm: whole ${mid(all)} ms (slow frames ${top(all)}) = play ${mid(time.play)} + choose ${mid(time.choose)} + send to graphics ${mid(time.draw)}; calls ${g.renderer.info.render.calls}, triangles ${(g.renderer.info.render.triangles / 1000).toFixed(0)}k`;
   }));
 }
 await browser.close();

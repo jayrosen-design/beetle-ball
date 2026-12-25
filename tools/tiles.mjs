@@ -112,6 +112,7 @@ const files = await page.evaluate(() => {
   draw('sack', 192, 128, (g, w) => { g.strokeStyle = '#a8342a'; g.lineWidth = 6; g.strokeRect(8, 8, w - 16, 112); text(g, 'CHICKEN', w / 2, 46, 34, '#a8342a'); text(g, 'FEED', w / 2, 88, 40, '#a8342a'); }, '#efe0c0');
   draw('eggs', 256, 144, (g, w, h) => { grain(g, w, h, 4, 30, 0.05); text(g, 'FRESH', w / 2, 40, 40, '#2e6f8f'); text(g, 'EGGS', 104, 98, 62, '#d2453a'); g.fillStyle = '#f3d3ad'; g.strokeStyle = '#b98455'; g.lineWidth = 4; g.beginPath(); g.ellipse(212, 98, 21, 28, 0.15, 0, 7); g.fill(); g.stroke(); }, '#fdf3da');
   draw('farmstand', 384, 96, (g, w, h) => { grain(g, w, h, 6, 20, 0.05); text(g, 'PETAL PATCH', w / 2, 36, 46, '#c23f30'); text(g, 'FARM STAND', w / 2, 74, 27, '#3a7a45'); }, '#fff5dc');
+  [['size10', '10', 'cm'], ['size20', '20', 'cm'], ['size50', '50', 'cm'], ['size100', '1', 'm'], ['size150', '1.5', 'm']].forEach(([name, n, unit]) => draw(name, 128, 128, (g, w) => { const h = w / 2; g.fillStyle = '#fff3d6'; g.beginPath(); g.arc(h, h, 57, 0, 7); g.fill(); g.strokeStyle = '#43260f'; g.lineWidth = 5; g.beginPath(); g.arc(h, h, 53, 0, 7); g.stroke(); text(g, n, h, 56, n.length > 2 ? 50 : 60, '#43260f'); text(g, unit, h, 92, 24, '#1d7a43'); }, '#2f8a4d'));
   draw('rex', 128, 40, (g) => text(g, 'BISCUIT', 64, 22, 29, '#a82a20'), '#fff5dc');
   return res;
 });
