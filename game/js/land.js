@@ -50,7 +50,7 @@ export function winding(s, t) {
 }
 
 /** Height of a hill with a level path winding up it and steep banks between the turns. */
-function helter(s, x, z) {
+export function helter(s, x, z) {
   const r = near(x, z, s);
   if (r > s.r + s.wide * 3 + s.h) return 0;
   const turn = ((Math.atan2(x - s.x, z - s.z) - s.from) / TAU + 2) % 1;
@@ -146,7 +146,7 @@ export function shape(x, z) {
 }
 
 /** A part of the land measured at regular steps. */
-class Grid {
+export class Grid {
   constructor(x0, z0, nx, nz, cell) {
     Object.assign(this, { x0, z0, nx, nz, cell, x1: x0 + (nx - 1) * cell, z1: z0 + (nz - 1) * cell, h: new Float32Array(nx * nz) });
   }
@@ -167,23 +167,18 @@ class Grid {
   }
 }
 
-const made = {};
-
-/** The land as grids, the finest first; everything that asks for a height gets the same answer as the drawn surface. */
-export class Land {
-  /** side: 1, or -1 for the farm mirrored east to west. Each is measured once. */
-  static of(side) { made[side] ??= new Land(side); return made[side]; }
-
-  constructor(side) {
+/** Land as grids, the finest first; everything that asks for a height gets the same answer as the drawn surface. */
+export class Heights {
+  /** measure(x, z, grid, number of the point) gives the height at a spot. The rim of a grid takes its height from the coarser one around it, so that no gap shows. */
+  constructor(side, grids, measure) {
     this.side = side;
-    const far = new Grid(-125, -125, 201, 201, 1.25);
-    this.grids = [new Grid(-20, -20, 161, 161, 0.25), new Grid(-40, -70, 129, 81, 0.625), new Grid(side > 0 ? 27.5 : -65, -62.5, 61, 137, 0.625), far]; // garden, yard, orchard with the windmill, and all the rest
-    [...this.grids].reverse().forEach((g, n, all) => {
+    this.grids = grids;
+    [...grids].reverse().forEach((g, n, all) => {
       for (let j = 0; j < g.nz; j += 1) {
         for (let i = 0; i < g.nx; i += 1) {
           const [x, z] = [g.x0 + i * g.cell, g.z0 + j * g.cell];
-          const rim = g !== far && (i === 0 || j === 0 || i === g.nx - 1 || j === g.nz - 1); // meets the coarser land without a gap
-          g.h[j * g.nx + i] = rim ? all.slice(0, n).reverse().find((o) => o.has(x, z)).height(x, z) : shape(x * side, z);
+          const rim = n > 0 && (i === 0 || j === 0 || i === g.nx - 1 || j === g.nz - 1);
+          g.h[j * g.nx + i] = rim ? all.slice(0, n).reverse().find((o) => o.has(x, z)).height(x, z) : measure(x * side, z, g, j * g.nx + i);
         }
       }
     });
@@ -203,4 +198,24 @@ export class Land {
     n[0] /= l; n[1] /= l; n[2] /= l;
     return n;
   }
+}
+
+const made = {};
+
+/** The farm. */
+export class Land extends Heights {
+  /** side: 1, or -1 for the farm mirrored east to west. Each is measured once. */
+  static of(side) { made[side] ??= new Land(side); return made[side]; }
+
+  constructor(side) {
+    // garden, yard, orchard with the windmill, and all the rest
+    super(side, [new Grid(-20, -20, 161, 161, 0.25), new Grid(-40, -70, 129, 81, 0.625), new Grid(side > 0 ? 27.5 : -65, -62.5, 61, 137, 0.625), new Grid(-125, -125, 201, 201, 1.25)], shape);
+    this.edge = EDGE;
+  }
+
+  /** The level of the water, wherever there is any. */
+  water() { return POND.level; }
+
+  /** Height of what can hide the ball from the eye. */
+  bar(x, z) { return this.height(x, z); }
 }

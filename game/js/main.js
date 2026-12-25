@@ -3,12 +3,16 @@ import * as THREE from 'three';
 import Ball from './ball.js';
 import Beetle from './beetle.js';
 import describe, { WISHES } from './catalog.js';
+import Cave from './cave.js';
+import {
+  HEART, PLACES, SHAFTS, arrival, level as depthOf,
+} from './deep.js';
 import Field from './field.js';
-import Ground from './ground.js';
+import Ground, { picture } from './ground.js';
 import Input from './input.js';
 import Items from './items.js';
-import { Land, POND } from './land.js';
-import { MOODS, plan, sideOf } from './level.js';
+import { sideOf } from './level.js';
+import LEVELS from './levels.js';
 import steer from './pilot.js';
 import Sky from './sky.js';
 import Sound from './sound.js';
@@ -20,7 +24,6 @@ import {
 
 const ROUND = 360; // seconds
 const SUN = 6; // seconds for a golden sun
-const STARS = [1.5, 4, 9.3]; // metres
 const STORE = 'beetle-ball';
 
 const query = new URLSearchParams(window.location.search);
@@ -28,14 +31,16 @@ const touch = window.matchMedia('(pointer: coarse)').matches;
 const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const small = touch || Math.min(window.innerWidth, window.innerHeight) < 500;
 
-const saved = { best: 0, found: [], sound: true, runs: 0 };
+const saved = { best: 0, deepBest: 0, level: 'farm', found: [], sound: true, runs: 0 };
 try { Object.assign(saved, JSON.parse(localStorage.getItem(STORE))); } catch { /* nothing kept yet, or not allowed */ }
 const keep = () => { try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch { /* this visit only */ } };
 
 class Game {
-  constructor(items, ground, beetle, ui) {
+  constructor(items, ground, rock, beetle, ui) {
     this.items = items;
     this.ground = ground;
+    this.cave = new Cave(ground, rock);
+    this.level = LEVELS[query.get('level')] ?? LEVELS[saved.level] ?? LEVELS.farm;
     this.beetle = beetle;
     this.ui = ui;
     this.sound = new Sound(saved.sound);
@@ -49,7 +54,7 @@ class Game {
     this.camera = new THREE.PerspectiveCamera(48, 1, 0.01, 400);
     this.sky = new Sky(renderer, this.scene, small ? 1024 : 2048);
     this.suns = new Suns();
-    this.scene.add(items.group, ground.group, beetle.holder, this.suns.mesh);
+    this.scene.add(items.group, ground.group, this.cave.group, beetle.holder, this.suns.mesh);
     items.prepare(renderer);
 
     this.input = new Input(renderer.domElement, document.getElementById('stick'));
@@ -89,27 +94,42 @@ class Game {
   begin(seed, mode) {
     this.seed = seed;
     this.mode = mode;
+    const { level } = this;
     const { list } = this.items;
     const side = sideOf(seed);
-    const land = Land.of(side);
-    const water = { ...POND, x: POND.x * side };
-    const p = plan(list, land, seed);
+    const land = level.land(side);
+    this.ui.enter(level);
+    const p = level.plan(list, land, seed);
     this.start = p.start;
-    this.pilot = { wait: 0, stuck: 0, dodge: 0, seed: 1, climbs: p.climbs };
+    this.pilot = { wait: 0, stuck: 0, dodge: 0, seed: 1, home: level.deep ? () => { const s = SHAFTS[this.place] ?? HEART; return [s.x * side, s.z]; } : null };
     this.climbs = p.climbs.filter((c) => c.size > 0);
     this.open = 0; // the largest gate passed so far
-    this.field = new Field(this.items, land, water).fill(p);
+    this.field = new Field(this.items, land).fill(p);
     if (this.ball) { this.scene.remove(this.ball.mesh); this.ball.mesh.geometry.dispose(); this.ball.mesh.material.dispose(); }
-    this.ball = new Ball(this.field, land, water, this.ground.soil);
+    this.ball = new Ball(this.field, land, this.ground.soil);
     this.ball.reset(p.start);
+    this.place = 0; // underground: how many places down
+    this.lids = this.field.things.filter((t) => t.gate);
+    const at = Number(query.get('at')) || (level.deep && mode === 'title' ? 2 + (seed % 5) : 0);
+    if (level.deep && at > 0) this.drop(Math.min(6, at), side);
     this.scene.add(this.ball.mesh);
     this.suns.begin(this.field.things, p.climbs);
-    const things = this.field.things.map((t) => ({ k: t.k, x: t.x * side, z: t.z, rot: t.rot * side, scale: t.scale, on: t.on }));
-    this.ground.build(land, side, things, seed, small ? 64 : 92);
-    this.mood = MOODS[query.has('mood') ? Number(query.get('mood')) : seed % MOODS.length];
-    this.sky.set(this.mood, side);
-    this.yaw = p.start.face;
-    this.beetle.heading = p.start.face;
+    this.moods = level.moods(query.has('mood') ? Number(query.get('mood')) : seed);
+    this.ground.group.visible = !level.deep;
+    this.cave.group.visible = Boolean(level.deep);
+    if (level.deep) {
+      this.cave.build(land, side, this.field.things, seed);
+      this.field.light = (x, z, out) => this.cave.light(x, z, out);
+    } else {
+      const things = this.field.things.map((t) => ({ k: t.k, x: t.x * side, z: t.z, rot: t.rot * side, scale: t.scale, on: t.on }));
+      this.ground.build(land, side, things, seed, small ? 64 : 92);
+      this.brighten([1, 1, 1]);
+      this.items.uniforms.uLamp.value.setScalar(0);
+    }
+    this.sky.set(this.moods, side);
+    this.yaw = this.face ?? p.start.face;
+    this.face = null;
+    this.beetle.heading = this.yaw;
     this.beetle.y = null;
     this.zoom = 0;
     this.left = ROUND;
@@ -120,8 +140,28 @@ class Game {
     this.ended = 0;
     this.known = new Set(saved.found);
     this.moved = 0;
+    this.hush = 0;
+    this.burnt = 0;
     this.lead = null;
     this.follow(1, true);
+  }
+
+  /** Starts further down, below one of the shafts: for the title, and for testing with ?at=1 to 6. */
+  drop(place, side) {
+    const { ball } = this;
+    const { x, z, size, face } = arrival(place, side);
+    Object.assign(ball, { x, z, size, volume: size ** 3, y: this.field.floor(x, z) + size / 2 });
+    Object.assign(this, { place, face });
+  }
+
+  /** Another level, seen behind the title. */
+  choose(id) {
+    if (this.level.id === id) return;
+    this.level = LEVELS[id];
+    saved.level = id;
+    keep();
+    this.begin(1 + Math.floor(Math.random() * 1e6), 'title');
+    this.ui.title(saved);
   }
 
   play(mode) {
@@ -132,7 +172,8 @@ class Game {
     this.ui.view('play');
     this.input.release();
     this.input.on = true;
-    this.sound.play(this.seed);
+    this.sound.play(this.seed, this.level.deep ? 5 : 0);
+    this.ui.depth(0);
     this.ui.cheer(mode === 'play' ? 'Roll!' : 'Free roll');
     this.ui.hint(touch ? 'Drag anywhere to roll' : 'Roll with WASD, arrow keys or by dragging');
     this.stage = 0;
@@ -174,13 +215,14 @@ class Game {
 
   results() {
     const { ball } = this;
-    const best = ball.goalSize > saved.best;
-    if (best) saved.best = ball.goalSize;
+    const { best: key, stars, last } = this.level;
+    const best = ball.goalSize > saved[key];
+    if (best) saved[key] = ball.goalSize;
     saved.runs += 1;
     keep();
     const { list } = this.items;
     this.ui.over({
-      title: ball.goalSize >= STARS[2] ? 'The whole farm!' : 'Time!', stars: STARS.filter((s) => ball.goalSize >= s).length, size: ball.goalSize, best, things: ball.count, kinds: ball.kinds.size, fresh: this.fresh.length, suns: `${this.suns.found}/${this.suns.list.length}`, top: [...ball.kinds.keys()].sort((a, b) => list[b].need - list[a].need).slice(0, 5),
+      title: ball.goalSize >= stars[2] ? last[2] : 'Time!', stars: stars.filter((s) => ball.goalSize >= s).length, size: ball.goalSize, best, things: ball.count, kinds: ball.kinds.size, fresh: this.fresh.length, suns: `${this.suns.found}/${this.suns.list.length}`, top: [...ball.kinds.keys()].sort((a, b) => list[b].need - list[a].need).slice(0, 5),
     });
     this.ui.view('over');
     document.getElementById('again').focus({ preventScroll: true });
@@ -203,7 +245,7 @@ class Game {
     if (this.wishWait > 0 || this.left < 25) return;
     const near = new Map();
     this.field.things.forEach((t) => {
-      if (!t.live || !WISHES.has(t.k.id) || t.need > ball.size * 1.15 || t.need < ball.size * 0.4 || Math.hypot(t.x - ball.x, t.z - ball.z) > ball.size * 45 + 2) return;
+      if (!t.live || !WISHES.has(t.k.id) || t.need > ball.size * 1.15 || t.need < ball.size * 0.4 || Math.hypot(t.x - ball.x, t.z - ball.z) > ball.size * 45 + 2 || (this.level.deep && t.place !== this.place)) return;
       near.set(t.kind, (near.get(t.kind) ?? 0) + 1);
     });
     const choice = [...near].filter(([, n]) => n >= 4);
@@ -229,7 +271,8 @@ class Game {
         sound.take(a.need / ball.size, k.voice);
         this.shake = Math.max(this.shake ?? 0, smooth(0.5, 1, a.need / ball.size) * 0.6);
         if (k.id === 'golden_sun') { if (this.mode === 'play') this.left += SUN; ui.suns(this.suns.found, this.suns.list.length); ui.cheer(this.mode === 'play' ? `+${SUN} seconds` : 'A golden sun!'); sound.chime([79, 84, 88, 91, 96], 0.07, 0.16); this.beetle.cheer(1.1); }
-        if (k.id === 'barn') { ui.cheer('The barn!'); sound.chime([60, 64, 67, 72, 76, 79, 84, 88], 0.08, 0.18); this.beetle.cheer(1.6); }
+        if (a.gate) sound.fall();
+        if (k.id === this.level.last[0]) { ui.cheer(this.level.last[1]); sound.chime([60, 64, 67, 72, 76, 79, 84, 88], 0.08, 0.18); this.beetle.cheer(1.6); }
         if (this.want && this.want.kind === a.kind && this.want.have < this.want.want) {
           this.want.have += 1;
           if (this.want.have === this.want.want) { this.left += this.want.gain; ui.cheer(`+${this.want.gain} seconds`); sound.chime([72, 76, 79, 84]); this.beetle.cheer(0.9); }
@@ -248,6 +291,8 @@ class Game {
         this.hintOff = 1.8;
       } else if (what === 'land') sound.bump(clamp(a / 9, 0, 0.7));
       else if (what === 'splash' && a) sound.splash();
+      else if (what === 'boing') sound.boing();
+      else if (what === 'hot') { sound.sizzle(); if (this.clock > this.burnt) { this.burnt = this.clock + 6; ui.hint('Hot!'); this.hintOff = 1.2; } }
     });
     ball.events.length = 0;
   }
@@ -268,7 +313,8 @@ class Game {
   /** Says once when the ball has become big enough for the next ways up, naming the nearest. */
   gates() {
     const { ball } = this;
-    const now = this.climbs.filter((c) => c.size <= ball.size && c.size > this.open);
+    if (this.clock < this.hush) return; // the name of a new place first
+    const now = this.climbs.filter((c) => c.size <= ball.size && c.size > this.open && (c.place ?? 0) === this.place);
     if (!now.length) return;
     this.open = Math.max(...now.map((c) => c.size));
     const far = (c) => Math.hypot(c.points[0][0] - ball.x, c.points[0][1] - ball.z);
@@ -276,6 +322,21 @@ class Game {
     this.ui.hint(`Big enough now: ${name}`);
     this.hintOff = 3.2;
     this.sound.chime([72, 79, 84], 0.09, 0.1);
+  }
+
+  /** Underground: which place it is, called out on the first arrival, and how deep. */
+  sink() {
+    const { ball, ui } = this;
+    const foot = ball.y - ball.size / 2;
+    this.depth = Math.max(this.place, depthOf(foot)); // thrown up high it is still in the same place
+    const now = Math.floor(this.depth);
+    const open = this.lids.some((t) => t.place === now && !t.live);
+    this.field.depths = [now, open ? now + 1 : now];
+    if (now > this.place && ball.grounded) {
+      this.place = now;
+      if (this.mode !== 'title') { ui.cheer(PLACES[now].name); this.hush = this.clock + 2.2; this.sound.chime([55, 62, 67, 74], 0.1, 0.13); this.hintOff = 0.01; }
+    }
+    if (this.mode !== 'title') ui.depth(-foot);
   }
 
   coach(dt) {
@@ -307,6 +368,7 @@ class Game {
       } else if (this.clock > 75) this.begin(this.seed + 1, 'title'); else this.clock += dt;
     }
     field.update(dt, this.time, ball);
+    if (this.level.deep) this.sink();
     this.events();
     this.beetle.update(dt, ball, field, this.yaw, this.ended > 0);
     const speed = Math.hypot(ball.vx, ball.vz) / ball.topSpeed;
@@ -335,16 +397,16 @@ class Game {
     const { land } = this.field;
     // a bank or terrace between the eye and the ball: look down more steeply, up to nearly from above
     let steep = high / far;
-    for (let i = 1; i <= 9; i += 1) {
+    for (let i = 1; i <= 9; i += 1) { // rock around a cave does not count: the eye sees through it
       const d = (far * i) / 10;
-      steep = Math.max(steep, (land.height(this.lead.x - s * d, this.lead.z - c * d) + D * 0.12 - this.lead.y) / Math.max(D * 0.2, d - D * 0.15));
+      steep = Math.max(steep, (land.bar(this.lead.x - s * d, this.lead.z - c * d) + D * 0.12 - this.lead.y) / Math.max(D * 0.2, d - D * 0.15));
     }
     const slant = Math.min(1.36, Math.atan(steep));
     this.slant = now || !this.slant ? slant : damp(this.slant, slant, slant > this.slant ? 7 : 2.5, dt);
     const long = Math.hypot(far, high);
     const back = Math.cos(this.slant) * long;
     this.eye.set(this.lead.x - s * back, this.lead.y + Math.sin(this.slant) * long, this.lead.z - c * back);
-    this.eye.y = Math.max(this.eye.y, land.height(this.eye.x, this.eye.z) + D * 0.7, POND.level + D * 0.5);
+    this.eye.y = Math.max(this.eye.y, land.bar(this.eye.x, this.eye.z) + D * 0.7, land.water(this.eye.x, this.eye.z) + D * 0.5);
     if (this.mode === 'title') this.aim.y -= D * (tall ? 1.2 : 0.95); // room for the buttons below
     camera.position.lerp(this.eye, k);
     camera.position.x = this.eye.x;
@@ -365,10 +427,23 @@ class Game {
     field.draw(camera, frustum.planes, ball, this.time, this.detail, this.sky.reach ?? 1);
     ball.draw(items, dt);
     items.flush();
-    this.ground.update(this.time, ball, this.mood.wet ?? 0, this.yaw);
-    this.suns.update(this.time, ball.size);
+    if (this.level.deep) {
+      this.cave.update(this.time, ball, camera, this.depth, this.field.depths[1] - this.field.depths[0]);
+      this.sky.sink(this.depth);
+      const u = this.items.uniforms;
+      u.uLamp.value.copy(this.cave.shared.uLamp.value);
+      u.uBall.value.copy(this.cave.shared.uBall.value);
+      this.brighten(this.cave.light(ball.x, ball.z, [1, 1, 1]).map((v, i) => v + u.uLamp.value.getComponent(i) * 0.7));
+    } else this.ground.update(this.time, ball, camera, this.moods[0].wet ?? 0, this.yaw);
+    this.suns.update(this.time, ball.size, this.field);
     this.sky.update(this.time, ball, camera);
     this.renderer.render(this.scene, camera);
+  }
+
+  /** The light on the ball and the beetle, which are not among the things in the field. */
+  brighten(rgb) {
+    this.ball.lit = rgb;
+    [this.ball.mesh, this.beetle.model].forEach((o) => o.traverse(({ material: m }) => { if (m?.color) { m.plain ??= m.color.clone(); m.color.setRGB(m.plain.r * rgb[0], m.plain.g * rgb[1], m.plain.b * rgb[2]); } }));
   }
 
   frame(now) {
@@ -406,10 +481,11 @@ async function main() {
   const probe = document.createElement('canvas').getContext('webgl2');
   if (!probe) throw new Error('This browser has no WebGL 2, which the game needs.');
   probe.getExtension('WEBGL_lose_context')?.loseContext();
-  const show = (text) => { document.getElementById('bar').style.height = `${Math.round(Math.min(1, (got.items + got.atlas) / 6.7e6) * 100)}%`; if (text) document.getElementById('loadText').textContent = text; };
-  const [items, ground, beetle] = await Promise.all([
+  const show = (text) => { document.getElementById('bar').style.height = `${Math.round(Math.min(1, (got.items + got.atlas) / 11.05e6) * 100)}%`; if (text) document.getElementById('loadText').textContent = text; };
+  const [items, ground, rock, beetle] = await Promise.all([
     Items.load((k, n) => { got[k] = n; show(); }, { bump: !small }),
     Ground.load(),
+    picture('data/rock.webp'),
     Beetle.load(),
     document.fonts.load('40px Bagel'),
   ]);
@@ -417,11 +493,12 @@ async function main() {
   const ui = new Ui(items.list);
   show('Growing the garden');
   await new Promise((done) => { requestAnimationFrame(() => setTimeout(done, 0)); });
-  const game = new Game(items, ground, beetle, ui);
+  const game = new Game(items, ground, rock, beetle, ui);
   window.beetleBall = game;
 
   ui.on('play', () => game.play('play'));
   ui.on('free', () => game.play('free'));
+  ['farm', 'deep'].forEach((id) => { ui.on(id, () => game.choose(id)); ui.icon(document.querySelector(`#${id} .icon`), ui.byId[{ farm: 'barn', deep: 'queen_ant' }[id]]); });
   ui.on('again', () => game.play('play'));
   ui.on('restart', () => { const { mode } = game; game.pause(false); game.play(mode); });
   ui.on('home', () => game.menu());
@@ -442,6 +519,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  document.getElementById('loadText').textContent = e.message.includes('WebGL') ? e.message : 'The garden did not load. Please reload the page.';
+  document.getElementById('loadText').textContent = e.message.includes('WebGL') ? e.message : 'The game did not load. Please reload the page.';
   console.error(e);
 });

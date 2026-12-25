@@ -70,8 +70,10 @@ attribute vec2 aUv;
 attribute vec4 aA; // animated: first texel, points, reach of the movement, phase; planted: 0, -sway, 0, phase
 attribute vec4 aB; // tint, glow
 uniform sampler2D uAnim;
+uniform vec4 uLamp; // light the ball carries underground: colour and reach
+uniform vec4 uBall;
 varying vec4 vPaint;
-varying vec3 vMore; // metal, glow, height
+varying vec3 vMore; // metal (below 0: its own light), glow, height
 varying vec2 vAt;
 vec3 animAt(int k) {
   return (texelFetch(uAnim, ivec2(k % ${ANIM_WIDTH}, k / ${ANIM_WIDTH}), 0).xyz * 255.0 - 128.0) / 127.0;
@@ -100,17 +102,22 @@ varying vec3 vMore;
 varying vec2 vAt;
 `;
 
-function look(material, atlas, anim, { leaf = false, bump = true } = {}) {
+function look(material, shared, { leaf = false, bump = true } = {}) {
   const m = material;
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uAtlas: { value: atlas }, uAnim: { value: anim } });
+    Object.assign(s.uniforms, shared);
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\n${VERTEX_HEAD}`)
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = normal;')
       .replace('#include <begin_vertex>', `${VERTEX_MOVE}
         vPaint = vec4(aPaint.rgb * aPaint.rgb * aB.rgb, aPaint.a);
         vMore = vec3(aN4.w, aB.w, position.y);
-        vAt = aUv;`);
+        vAt = aUv;
+        if (uLamp.w > 0.0 && aN4.w < 0.0) vPaint.rgb *= 1.0 + 0.55 * aN4.w; // underground what shines by itself keeps its colour
+        else if (uLamp.w > 0.0) {
+          float away = length((modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz - uBall.xyz) / uBall.w;
+          vPaint.rgb += aPaint.rgb * aPaint.rgb * uLamp.rgb * min(vec3(1.0), aB.rgb * 2.0) * 0.8 / (1.0 + away * away / (uLamp.w * uLamp.w));
+        }`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAGMENT_HEAD}`)
       .replace('#include <map_fragment>', /* glsl */`
@@ -143,6 +150,8 @@ function look(material, atlas, anim, { leaf = false, bump = true } = {}) {
         {
           float rim = 1.0 - abs(dot(normal, normalize(vViewPosition)));
           totalEmissiveRadiance += max(vMore.y, 0.0) * (vec3(1.0, 0.86, 0.45) * rim * rim * 1.1 + diffuseColor.rgb * 0.16);
+          vec3 own = vPaint.rgb * tex.rgb;
+          totalEmissiveRadiance += max(-vMore.x, 0.0) * own * mix(1.5, 2.2, smoothstep(0.75, 0.3, dot(own, vec3(0.33)))); // pale spots glow less, or they turn white
           ${leaf ? 'totalEmissiveRadiance += diffuseColor.rgb * 0.10;' : ''}
         }`);
   };
@@ -150,10 +159,10 @@ function look(material, atlas, anim, { leaf = false, bump = true } = {}) {
   return m;
 }
 
-function depthLook(atlas, anim, leaf) {
+function depthLook(shared, leaf) {
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: leaf ? THREE.DoubleSide : THREE.FrontSide, alphaTest: leaf ? 0.4 : 0 });
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uAtlas: { value: atlas }, uAnim: { value: anim } });
+    Object.assign(s.uniforms, shared);
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\n${VERTEX_HEAD}`)
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = normal;')
@@ -274,10 +283,11 @@ export default class Items {
       },
       index: new THREE.BufferAttribute(index, 1),
     };
-    this.solid = look(new THREE.MeshStandardMaterial(), atlas, anim, { bump });
-    this.leaf = look(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, alphaTest: 0.4 }), atlas, anim, { leaf: true, bump: false });
-    this.solidDepth = depthLook(atlas, anim, false);
-    this.leafDepth = depthLook(atlas, anim, true);
+    this.uniforms = { uAtlas: { value: atlas }, uAnim: { value: anim }, uLamp: { value: new THREE.Vector4() }, uBall: { value: new THREE.Vector4() } };
+    this.solid = look(new THREE.MeshStandardMaterial(), this.uniforms, { bump });
+    this.leaf = look(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, alphaTest: 0.4 }), this.uniforms, { leaf: true, bump: false });
+    this.solidDepth = depthLook(this.uniforms, false);
+    this.leafDepth = depthLook(this.uniforms, true);
     this.batches = list.map(() => [null, null]);
     this.used = [];
   }

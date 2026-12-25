@@ -89,7 +89,8 @@ export default class Prop {
       let t = (v.p[axis] - lo) / size;
       if (o.curve) t = o.curve(t, v);
       let col = v.c ? linear(v.c) : a.clone().lerp(b, Math.min(1, Math.max(0, t)));
-      if (o.paint) col = linear(o.paint(v, t)) ?? col;
+      const own = o.paint?.(v, t);
+      if (own) col = linear(own);
       const g = tone * (1 + (noise((v.p[0] / size) * f + off, (v.p[1] / size) * f, (v.p[2] / size) * f) - 0.5) * (o.mottle ?? 0.14));
       this.c.push(col.r * g, col.g * g, col.b * g);
       this.rm.push(o.rough ?? 0.7, o.metal ?? 0);

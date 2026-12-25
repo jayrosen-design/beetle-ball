@@ -1,18 +1,15 @@
 // Everything on the page around the 3D view.
-import { RANKS } from './catalog.js';
 import { clamp, sizeText } from './util.js';
 
 const $ = (id) => document.getElementById(id);
 const ACROSS = 16;
 const STAR = '<path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5-5.9-3.2-5.9 3.2 1.2-6.5L2.5 9.5l6.6-.9z"/>';
-const LADDER = ['ladybug', 'strawberry', 'cookie', 'lemon', 'cupcake', 'teapot', 'cat', 'garden_gnome', 'pig', 'cow', 'tractor', 'apple_tree', 'farmhouse', 'barn'];
 
 export default class Ui {
   constructor(list) {
     this.list = list;
     this.rows = Math.ceil(list.length / ACROSS);
     this.byId = Object.fromEntries(list.map((k, i) => [k.id, i]));
-    this.ladder = LADDER.map((id) => this.byId[id]).sort((a, b) => list[a].need - list[b].need);
     this.finds = [];
     this.text = {};
   }
@@ -34,6 +31,12 @@ export default class Ui {
   /** Changes a text only when it differs, so that the page is not laid out again every frame. */
   put(id, value) { if (this.text[id] !== value) { this.text[id] = value; $(id).textContent = value; } }
 
+  /** Takes over what a level calls things. */
+  enter(level) {
+    this.level = level;
+    this.ladder = level.ladder.map((e) => { const [id, need] = [e].flat(); return [this.byId[id], need ?? this.list[this.byId[id]].need]; }).sort((a, b) => a[1] - b[1]);
+  }
+
   begin(timed) {
     this.next = null;
     this.finds.length = 0;
@@ -50,10 +53,10 @@ export default class Ui {
     this.put('size', n);
     this.put('unit', unit);
     const { list, ladder } = this;
-    const at = ladder.findIndex((k) => list[k].need > ball.grab);
-    const now = at < 0 ? null : ladder[at];
-    const from = at > 0 ? list[ladder[at - 1]].need : 0.03;
-    const share = now === null ? 1 : clamp(Math.log(ball.size / from) / Math.log(list[now].need / from), 0, 1);
+    const at = ladder.findIndex(([, need]) => need > ball.grab);
+    const [now, need] = ladder[at] ?? [null];
+    const from = at > 0 ? ladder[at - 1][1] : 0.03;
+    const share = now === null ? 1 : clamp(Math.log(ball.size / from) / Math.log(need / from), 0, 1);
     const ring = `${(share * 100).toFixed(1)} 100`;
     if (ring !== this.ring) { this.ring = ring; $('ring').style.strokeDasharray = ring; }
     let reached = null;
@@ -65,6 +68,9 @@ export default class Ui {
     }
     return reached;
   }
+
+  /** How far down, in metres; nothing above ground. */
+  depth(down) { this.put('depth', down >= 0.5 ? `${Math.round(down)} m down` : ''); }
 
   suns(n, all) { this.put('suns', `${n}/${all}`); }
 
@@ -128,8 +134,10 @@ export default class Ui {
   sound(on) { $('sound').textContent = on ? 'Sound on' : 'Sound off'; $('sound').setAttribute('aria-pressed', String(on)); }
 
   title(saved) {
-    const [n, unit] = sizeText(saved.best || 0);
-    $('best').textContent = saved.best ? `Best ball ${n} ${unit}` : '';
+    const best = saved[this.level.best];
+    $('best').textContent = best ? `Best ball ${sizeText(best).join(' ')}` : '';
+    $('lead').textContent = this.level.lead;
+    ['farm', 'deep'].forEach((id) => $(id).setAttribute('aria-pressed', String(id === this.level.id)));
     $('bookCount').textContent = saved.found.length ? `${saved.found.length}/${this.list.length}` : '';
   }
 
@@ -139,7 +147,7 @@ export default class Ui {
     $('stars').innerHTML = [1, 2, 3].map((i) => `<svg viewBox="0 0 24 24" class="${r.stars >= i ? 'on' : ''}" aria-hidden="true">${STAR}</svg>`).join('');
     $('stars').setAttribute('aria-label', `${r.stars} of 3 stars`);
     $('overSize').textContent = `${n} ${unit}`;
-    const rank = [...RANKS].reverse().find(([s]) => r.size >= s)[1];
+    const rank = [...this.level.ranks].reverse().find(([s]) => r.size >= s)[1];
     $('overRank').textContent = `${r.best ? 'New best! ' : ''}As big as: ${rank}`;
     $('overThings').textContent = r.things;
     $('overKinds').textContent = r.kinds;

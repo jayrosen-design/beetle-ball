@@ -6,10 +6,29 @@ import { clamp } from './util.js';
 
 const GARDEN = 40; // metres across: this part is painted finer
 
-const HASH = /* glsl */`
+export const HASH = /* glsl */`
 float hash1(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 vec2 hash2(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
 float cloud(vec2 p) { vec2 i = floor(p), f = p - i; f *= f * (3.0 - 2.0 * f); return mix(mix(hash1(i), hash1(i + vec2(1.0, 0.0)), f.x), mix(hash1(i + vec2(0.0, 1.0)), hash1(i + vec2(1.0)), f.x), f.y); }
+`;
+
+/** Surface pictures at the grain that suits the size of the ball (uTile). */
+export const LOOSE = /* glsl */`
+// two pieces of the picture, turned and shifted from spot to spot, so that it never shows its repeat
+vec3 loose(sampler2D t, vec2 uv, vec2 dx, vec2 dy, float spot) {
+  float i = floor(spot), f = spot - i;
+  vec3 a = textureGrad(t, uv + sin(vec2(3.0, 7.0) * i) * 3.0, dx, dy).rgb;
+  vec3 b = textureGrad(t, uv + sin(vec2(3.0, 7.0) * (i + 1.0)) * 3.0, dx, dy).rgb;
+  return mix(a, b, smoothstep(0.2, 0.8, f - 0.15 * dot(a - b, vec3(1.0))));
+}
+vec3 zoomed(sampler2D t, vec2 at, vec2 dx, vec2 dy, float size) {
+  float k = floor(uTile), f = smoothstep(0.25, 0.75, uTile - k);
+  float s = 1.0 / (size * exp2(k));
+  vec2 uv = at * s;
+  float spot = cloud(uv * 0.37) * 9.0;
+  vec3 c = f < 1.0 ? loose(t, uv, dx * s, dy * s, spot) : vec3(0.0);
+  return f > 0.0 ? mix(c, loose(t, uv * 0.5, dx * s * 0.5, dy * s * 0.5, cloud(uv * 0.19 + 5.0) * 9.0), f) : c;
+}
 `;
 
 const COMMON = /* glsl */`
@@ -36,7 +55,7 @@ vec3 meadow(vec2 p, vec3 lay, vec3 tint) {
 }
 `;
 
-function picture(url, loader) {
+export function picture(url, loader = new THREE.TextureLoader()) {
   return loader.loadAsync(url).then((map) => {
     const t = map;
     t.wrapS = THREE.RepeatWrapping;
@@ -172,21 +191,7 @@ export default class Ground {
         .replace('#include <common>', `#include <common>\n${HASH}${COMMON}
           uniform sampler2D uSoil; uniform sampler2D uGravel; uniform float uTile; uniform float uWet; uniform float uLevel;
           varying vec3 vAt; varying vec3 vUp;
-          // two pieces of the picture, turned and shifted from spot to spot, so that it never shows its repeat
-          vec3 loose(sampler2D t, vec2 uv, vec2 dx, vec2 dy, float spot) {
-            float i = floor(spot), f = spot - i;
-            vec3 a = textureGrad(t, uv + sin(vec2(3.0, 7.0) * i) * 3.0, dx, dy).rgb;
-            vec3 b = textureGrad(t, uv + sin(vec2(3.0, 7.0) * (i + 1.0)) * 3.0, dx, dy).rgb;
-            return mix(a, b, smoothstep(0.2, 0.8, f - 0.15 * dot(a - b, vec3(1.0))));
-          }
-          vec3 zoomed(sampler2D t, vec2 at, vec2 dx, vec2 dy, float size) {
-            float k = floor(uTile), f = smoothstep(0.25, 0.75, uTile - k);
-            float s = 1.0 / (size * exp2(k));
-            vec2 uv = at * s;
-            float spot = cloud(uv * 0.37) * 9.0;
-            vec3 c = f < 1.0 ? loose(t, uv, dx * s, dy * s, spot) : vec3(0.0);
-            return f > 0.0 ? mix(c, loose(t, uv * 0.5, dx * s * 0.5, dy * s * 0.5, cloud(uv * 0.19 + 5.0) * 9.0), f) : c;
-          }`)
+${LOOSE}`)
         .replace('#include <map_fragment>', /* glsl */`
           vec3 dx = dFdx(vAt), dy = dFdy(vAt); // taken here, where every pixel passes
           vec3 lay = painted(uLay, uLayFine, vAt.xz, vec3(0.0, 0.0, 0.7));
@@ -364,7 +369,7 @@ export default class Ground {
     return m;
   }
 
-  update(time, ball, wet, yaw) {
+  update(time, ball, camera, wet, yaw) {
     const u = this.shared;
     u.uTime.value = time;
     u.uWet.value = wet;

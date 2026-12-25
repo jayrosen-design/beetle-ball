@@ -1,6 +1,6 @@
 // Sky, sunlight and air for each time of day.
 import * as THREE from 'three';
-import { clamp, random } from './util.js';
+import { clamp, lerp, random } from './util.js';
 
 function cloudNoise() {
   const n = 256;
@@ -82,32 +82,55 @@ export default class Sky {
     this.up = new THREE.Vector3();
   }
 
-  set(mood, side) {
-    this.mood = mood;
+  /** moods: one, or several for a way down: the first is the sky above, the others the air of the places below. */
+  set(moods, side) {
+    this.targets?.forEach((t) => t.dispose());
     const u = this.look.uniforms;
-    this.dir.set(mood.sun[0] * side, mood.sun[1], mood.sun[2]).normalize();
-    [u.uTop, u.uMid, u.uLow].forEach((v, i) => v.value.set(mood.sky[i]));
-    u.uSunColour.value.set(mood.light);
-    u.uGround.value.set(mood.ground).multiplyScalar(0.55);
-    u.uFog.value.set(mood.fog);
-    u.uSun.value.copy(this.dir);
-    u.uCover.value = mood.clouds;
-    this.sun.color.set(mood.light);
-    this.sun.intensity = mood.power;
-    this.scene.fog = new THREE.FogExp2(mood.fog, mood.haze);
-    // light from all around comes from a small picture of this same sky
     const room = new THREE.Scene();
-    u.uPlain.value = 1;
     room.add(new THREE.Mesh(this.dome.geometry, this.look));
-    const old = this.scene.environment;
-    this.target?.dispose();
-    this.target = this.pmrem.fromScene(room, 0.02, 0.1, 10);
+    u.uPlain.value = 1;
+    this.stages = moods.map((m) => ({
+      haze: m.haze, power: m.power, ambient: m.ambient, fog: new THREE.Color(m.fog), light: new THREE.Color(m.light), dir: new THREE.Vector3(m.sun[0] * side, m.sun[1], m.sun[2]).normalize(),
+    }));
+    // light from all around comes from a small picture of this same sky; the first comes last and stays
+    this.targets = [...moods].reverse().map((mood, i) => {
+      [u.uTop, u.uMid, u.uLow].forEach((v, k) => v.value.set(mood.sky[k]));
+      u.uSunColour.value.set(mood.light);
+      u.uGround.value.set(mood.ground).multiplyScalar(0.55);
+      u.uFog.value.set(mood.fog);
+      u.uSun.value.copy(this.stages[moods.length - 1 - i].dir);
+      u.uCover.value = mood.clouds ?? 0;
+      return this.pmrem.fromScene(room, 0.02, 0.1, 10);
+    }).reverse();
     u.uPlain.value = 0;
-    this.scene.environment = this.target.texture;
-    this.scene.environmentIntensity = mood.ambient;
-    old?.dispose();
-    const { shadow } = this.sun;
-    shadow.camera.up.set(0, 1, 0);
+    this.sky = [u.uTop, u.uMid, u.uLow, u.uSunColour].map((v) => v.value.clone());
+    this.cover = u.uCover.value;
+    this.scene.fog = new THREE.FogExp2(moods[0].fog, moods[0].haze);
+    this.sun.shadow.camera.up.set(0, 1, 0);
+    this.sink(0);
+  }
+
+  /** v: how far down, 0 under the open sky. Between two whole numbers lies the shaft from one place to the next. */
+  sink(v) {
+    const { stages, scene } = this;
+    const a = Math.min(stages.length - 1, Math.floor(v));
+    const [p, q] = [stages[a], stages[Math.min(stages.length - 1, a + 1)]];
+    const t = v - a;
+    this.dir.lerpVectors(p.dir, q.dir, t).normalize();
+    this.sun.color.lerpColors(p.light, q.light, t);
+    this.sun.intensity = lerp(p.power, q.power, t);
+    scene.fog.color.lerpColors(p.fog, q.fog, t);
+    scene.fog.density = p.haze * (q.haze / p.haze) ** t;
+    scene.environment = this.targets[Math.round(Math.min(stages.length - 1, v))].texture;
+    scene.environmentIntensity = lerp(p.ambient, q.ambient, t);
+    if (stages.length > 1) { // below there is no sky, only dark air
+      const u = this.look.uniforms;
+      const deep = clamp(v * 1.6, 0, 1);
+      u.uFog.value.copy(scene.fog.color);
+      [u.uTop, u.uMid, u.uLow].forEach((c, i) => c.value.lerpColors(this.sky[i], scene.fog.color, deep));
+      u.uSunColour.value.copy(this.sky[3]).multiplyScalar(1 - deep);
+      u.uCover.value = this.cover * (1 - deep);
+    }
   }
 
   /** Keeps the sharp part of the shadows around the ball. */

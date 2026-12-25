@@ -73,16 +73,23 @@ await Promise.all(items.map(async (it) => {
   tiles[`@${it.id}`] = t;
 }));
 
-for (const file of ['small', 'garden', 'farm', 'climb']) { // eslint-disable-line no-restricted-syntax
+/** Eight moments of a movement, as steps away from the model at rest. */
+function moments(id, build, rest, moved) {
+  const at = Array.from({ length: 8 }, (_, f) => { const p = new Prop(id); build(p, f / 8); return p.p.map((v, i) => v - moved[i % 3] - rest[i]); });
+  const amp = Math.max(1e-6, ...at.map((f) => f.reduce((m, v) => Math.max(m, Math.abs(v)), 0)));
+  return { frames: Int8Array.from(at.flat(), (v) => Math.round((v / amp) * 127)), amp: +amp.toFixed(6) };
+}
+
+for (const file of ['small', 'garden', 'farm', 'climb', 'nest', 'lost', 'dig', 'relics', 'abyss']) { // eslint-disable-line no-restricted-syntax
   const all = (await import(`./props/${file}.mjs`)).default; // eslint-disable-line no-await-in-loop
-  Object.entries(all).forEach(([id, [name, build]]) => {
+  Object.entries(all).forEach(([id, [name, build, life]]) => {
     const p = new Prop(id);
-    build(p);
+    build(p, 0);
     p.finish({ rays: 48 });
     const n = p.p.length / 3;
     const uv = p.uv.map((v, i) => Math.min(1, Math.max(0, i % 2 ? 1 - v : v)));
     items.push({
-      id, name, n, prop: true, p: Float32Array.from(p.p), nrm: Float32Array.from(p.n), uv, c: Float32Array.from(p.c, (v, i) => Math.min(1, v / mean[p.tile[Math.floor(i / 3)]])), rough: Float32Array.from({ length: n }, (_, i) => p.rm[i * 2]), metal: Float32Array.from({ length: n }, (_, i) => p.rm[i * 2 + 1]), index: Uint32Array.from(p.index), tile: p.tile,
+      id, name, n, prop: true, p: Float32Array.from(p.p), nrm: Float32Array.from(p.n), uv, c: Float32Array.from(p.c, (v, i) => Math.min(1, v / mean[p.tile[Math.floor(i / 3)]])), rough: Float32Array.from({ length: n }, (_, i) => p.rm[i * 2]), metal: Float32Array.from({ length: n }, (_, i) => p.rm[i * 2 + 1]), index: Uint32Array.from(p.index), tile: p.tile, ...(life ? { ...moments(id, build, p.p, p.moved), ...life } : {}),
     });
   });
 }

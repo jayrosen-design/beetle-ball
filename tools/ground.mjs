@@ -1,4 +1,4 @@
-// node ground.mjs - paints the seamless ground pictures -> ../game/data/{grass,soil,gravel}.webp
+// node ground.mjs - paints the seamless ground pictures -> ../game/data/{grass,soil,gravel,rock}.webp
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,8 +40,23 @@ const pics = await page.evaluate(() => {
       soft(wrap, 50, 80, () => hsl(34, 26, 40 + R() * 22, 0.35));
       for (let i = 0; i < 1500; i += 1) { const r = 3 + R() ** 2 * 12; const l = 50 + R() * 26; const t = R() * 6; wrap(R() * W, R() * W, 18, (q) => { q.rotate(t); q.fillStyle = hsl(30, 24, 27, 0.6); q.beginPath(); q.ellipse(1, 2, r, r * 0.76, 0, 0, 7); q.fill(); q.fillStyle = hsl(28 + R() * 14, 10 + R() * 18, l, 1); q.beginPath(); q.ellipse(0, 0, r * 0.94, r * 0.7, 0, 0, 7); q.fill(); q.fillStyle = hsl(40, 20, l + 13, 0.55); q.beginPath(); q.ellipse(-r * 0.2, -r * 0.22, r * 0.5, r * 0.28, 0, 0, 7); q.fill(); }); }
     }),
+    rock: make('#8c8781', (g, wrap) => { // grey: each place underground gives it its own colours
+      soft(wrap, 70, 90, () => hsl(30, 5, 36 + R() * 32, 0.4));
+      for (let i = 0; i < 620; i += 1) { // broken faces, light on their upper left
+        const r = 6 + R() ** 2 * 40; const n = 4 + Math.floor(R() * 3); const l = 42 + R() * 22; const a0 = R() * 6.28;
+        const pts = Array.from({ length: n }, (_, k) => { const a = a0 + ((k + R() * 0.6) / n) * 6.283; const q = r * (0.6 + R() * 0.5); return [Math.cos(a) * q, Math.sin(a) * q * 0.7]; });
+        wrap(R() * W, R() * W, r * 1.3, (q) => { const face = (dx, dy, c) => { q.fillStyle = c; q.beginPath(); pts.forEach(([x, y], k) => (k ? q.lineTo(x + dx, y + dy) : q.moveTo(x + dx, y + dy))); q.closePath(); q.fill(); }; face(1.6, 2, hsl(28, 8, 22, 0.55)); face(-1, -1.2, hsl(40, 8, l + 20, 0.6)); face(0, 0, hsl(32, 6, l, 0.92)); });
+      }
+      for (let i = 0; i < 46; i += 1) { // cracks
+        const long = 5 + Math.floor(R() * 7); let a = R() * 6.28; const pts = [[0, 0]];
+        for (let k = 0; k < long; k += 1) { a += (R() - 0.5) * 1.5; const [x, y] = pts.at(-1); pts.push([x + Math.cos(a) * (8 + R() * 16), y + Math.sin(a) * (8 + R() * 16)]); }
+        const w = 0.8 + R() * 1.8;
+        wrap(R() * W, R() * W, 200, (q) => { [[1, 1, hsl(40, 10, 72, 0.4)], [0, 0, hsl(25, 12, 15, 0.8)]].forEach(([dx, dy, c]) => { q.strokeStyle = c; q.lineWidth = w; q.beginPath(); pts.forEach(([x, y], k) => (k ? q.lineTo(x + dx, y + dy) : q.moveTo(x + dx, y + dy))); q.stroke(); }); });
+      }
+      for (let i = 0; i < 1500; i += 1) wrap(R() * W, R() * W, 5, (q) => { q.fillStyle = hsl(34, 8, 26 + R() * 50, 0.5); q.beginPath(); q.ellipse(0, 0, 0.6 + R() * 1.7, 0.6 + R() * 1.2, R() * 3, 0, 7); q.fill(); });
+    }),
   };
 });
 await browser.close();
 await Promise.all(Object.entries(pics).map(([k, v]) => sharp(Buffer.from(v, 'base64')).webp({ quality: 82 }).toFile(path.join(out, `${k}.webp`))));
-await sharp({ create: { width: 1536, height: 512, channels: 3, background: '#000' } }).composite(Object.values(pics).map((v, i) => ({ input: Buffer.from(v, 'base64'), left: i * 512, top: 0 }))).jpeg({ quality: 80 }).toFile(path.join(out, '../../tools/out/ground.jpg'));
+await sharp({ create: { width: 2048, height: 512, channels: 3, background: '#000' } }).composite(Object.values(pics).map((v, i) => ({ input: Buffer.from(v, 'base64'), left: i * 512, top: 0 }))).jpeg({ quality: 80 }).toFile(path.join(out, '../../tools/out/ground.jpg'));

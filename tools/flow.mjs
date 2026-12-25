@@ -1,21 +1,23 @@
-// node flow.mjs [out dir] - uses the page as a person would, on a phone and on a desktop, and checks what happens; exits 1 on a failure
+// node flow.mjs [out dir] [phone, levels, desktop or landscape] - uses the page as a person would, on a phone and on a desktop, and checks what happens; exits 1 on a failure. LEVEL=deep takes the level underground.
 import { createRequire } from 'node:module';
 import serve from './serve.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const out = process.argv[2];
+const level = process.env.LEVEL ?? 'farm';
 const server = await serve();
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 let bad = 0;
 const check = (name, ok, extra = '') => { if (!ok) bad += 1; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? ` (${extra})` : ''}`); };
 
 async function visit(label, options, use) {
+  if (process.argv[3] && process.argv[3] !== label) return;
   const page = await (await browser.newContext({ reducedMotion: 'reduce', ...options })).newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
   page.on('response', (r) => { if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`); });
-  await page.goto(`http://localhost:${server.address().port}/?still&fixed&seed=5&mood=1`);
+  await page.goto(`http://localhost:${server.address().port}/?still&fixed&seed=5&mood=1&level=${level}`);
   await page.waitForFunction(() => document.body.dataset.view === 'title', null, { timeout: 45000 });
   const view = () => page.evaluate(() => document.body.dataset.view);
   const run = (seconds, draw = true) => page.evaluate(([s, d]) => { const g = window.beetleBall; for (let i = 0; i < s * 60; i += 1) { if (g.held) break; g.time += 1 / 60; g.step(1 / 60); g.follow(1 / 60); } if (d) g.draw(1 / 60); return { x: g.ball.x, z: g.ball.z, size: g.ball.goalSize, yaw: g.yaw, left: g.left, count: g.ball.count, held: Boolean(g.held) }; }, [seconds, draw]);
@@ -69,7 +71,7 @@ await Promise.all([
     check('the end shows results', await view() === 'over');
     check('results fit', !(await small()).length && !(await cut()).length, [...await small(), ...await cut()].join());
     await shot('over');
-    check('best and finds are kept', await page.evaluate((s) => { const k = JSON.parse(localStorage.getItem('beetle-ball')); return k.best >= s * 0.999 && k.found.length > 20; }, e));
+    check('best and finds are kept', await page.evaluate(([s, best]) => { const k = JSON.parse(localStorage.getItem('beetle-ball')); return k[best] >= s * 0.999 && k.found.length > 20; }, [e, level === 'deep' ? 'deepBest' : 'best']));
     await page.tap('#home');
     await page.tap('#book');
     check('collection opens', await view() === 'book' && await page.evaluate(() => document.querySelectorAll('#shelf figure').length === window.beetleBall.items.list.length));
@@ -80,7 +82,7 @@ await Promise.all([
   }),
   visit('desktop', { viewport: { width: 1280, height: 720 } }, async ({ page, view, run, shot, small, cut }) => {
     await shot('title');
-    await page.keyboard.press('Tab');
+    for (let i = 0; i < 4 && await page.evaluate(() => document.activeElement.id !== 'play'); i += 1) await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
     check('play starts from the keyboard', await view() === 'play');
     const a = await run(0.6);
@@ -112,8 +114,11 @@ await Promise.all([
     const f = await run(6);
     check('free roll has no clock', f.left === 360 && await page.evaluate(() => document.getElementById('clock').hidden));
   }),
+]);
+await Promise.all([ // two pages at a time: drawing in software is slow
   visit('landscape', phone({ width: 740, height: 340 }), async ({ page, run, shot, small, cut }) => {
     check('title fits', !(await small()).length && !(await cut()).length, [...await small(), ...await cut()].join());
+    check('the logo covers no text', await page.evaluate(() => [...document.querySelectorAll('.title h1 span')].every((e) => e.getBoundingClientRect().bottom < document.getElementById('lead').getBoundingClientRect().top + 14)));
     await shot('title');
     await page.tap('#play');
     await run(1);
@@ -122,6 +127,31 @@ await Promise.all([
     await page.tap('#pause');
     check('pause fits', !(await small()).length && !(await cut()).length, [...await small(), ...await cut()].join());
     await shot('paused');
+  }),
+  visit('levels', phone({ width: 320, height: 568 }), async ({ page, view, run, shot, small, cut }) => {
+    const now = () => page.evaluate(() => { const g = window.beetleBall; return { id: g.level.id, on: [...document.querySelectorAll('.levels [aria-pressed=true]')].map((b) => b.id).join(), lead: document.getElementById('lead').textContent, y: g.ball.y, goals: g.level.last[0], kept: JSON.parse(localStorage.getItem('beetle-ball') ?? '{}').level }; });
+    const other = level === 'deep' ? 'farm' : 'deep';
+    const a = await now();
+    check('the level asked for is on', a.id === level && a.on === level, JSON.stringify(a));
+    check('title fits a small phone', !(await small()).length && !(await cut()).length, [...await small(), ...await cut()].join());
+    await page.tap(`#${other}`);
+    const b = await now();
+    await run(0.5);
+    await shot('other');
+    check('the other level can be picked, and is kept', b.id === other && b.on === other && b.lead !== a.lead && b.kept === other, JSON.stringify(b));
+    check('its title fits too', !(await small()).length && !(await cut()).length, [...await small(), ...await cut()].join());
+    await page.tap('#play');
+    await finger(page, 'touchStart', [[160, 400]]);
+    await finger(page, 'touchMove', [[160, 340]]);
+    const c = await run(2);
+    await finger(page, 'touchEnd', []);
+    check('and plays', await view() === 'play' && c.left < 360, `${c.left.toFixed(1)} s left`);
+    await page.tap('#pause');
+    await page.tap('#quit');
+    await page.tap(`#${level}`);
+    await page.tap('#play');
+    await run(1);
+    check('back again', await view() === 'play' && (await now()).id === level);
   }),
 ]);
 await browser.close();

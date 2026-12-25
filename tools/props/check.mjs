@@ -1,7 +1,7 @@
-// node props/check.mjs - builds every prop and reports its size, triangle count and tiles.
+// node props/check.mjs [files] - builds every prop and reports its size, triangle count and tiles.
 import Prop from './kit.mjs';
 
-const files = ['small', 'garden', 'farm', 'climb'];
+const files = (process.argv[2] ?? 'small,garden,farm,climb,nest,lost,dig,relics,abyss').split(',');
 const tiles = new Set();
 let bad = 0;
 await Promise.all(files.map(async (f) => {
@@ -9,7 +9,10 @@ await Promise.all(files.map(async (f) => {
   const out = Object.entries(all).map(([id, [, build]]) => {
     try {
       const p = new Prop(id);
-      build(p);
+      build(p, 0);
+      const q = new Prop(id);
+      build(q, 0.4);
+      if (q.p.length !== p.p.length) throw new Error('changes its points from moment to moment');
       p.finish({ rays: 8 });
       p.tile.forEach((t) => tiles.add(t));
       const hi = [0, 1, 2].map((k) => p.p.reduce((m, v, i) => (i % 3 === k ? Math.max(m, v) : m), 0));

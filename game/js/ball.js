@@ -1,13 +1,13 @@
 // The dung ball: rolls, bumps, grows, and carries what it has picked up.
 import * as THREE from 'three';
 import { clamp, damp, random } from './util.js';
-import { EDGE } from './land.js';
 
 const GAIN = 0.38; // growth from one thing exactly as big as the ball can take; smaller ones give less
 const FIT = 2.5; // how much the right size matters: a thing half as big as the ball can take gives a sixth, so it pays to look for the next right one
 const HEAVY = 0.12; // what is left of that for a ball of 3 m and more: a big ball crosses the farm in seconds, so it has to work for each metre
 const CARRY = 230; // things shown on the ball
 const START = 0.04;
+const WHITE = [1, 1, 1];
 const STEP = 0.3; // a ledge is climbed when the ball meets it with its lower part: at up to 0.35 of the ball's width
 
 const V = new THREE.Vector3();
@@ -41,10 +41,9 @@ function lumpy() {
 }
 
 export default class Ball {
-  constructor(field, land, water, soil) {
+  constructor(field, land, soil) {
     this.field = field;
     this.land = land;
-    this.water = water;
     const tex = soil.clone();
     tex.repeat.set(3, 2);
     tex.needsUpdate = true;
@@ -52,6 +51,7 @@ export default class Ball {
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
     this.events = [];
+    this.lit = WHITE; // underground: the light where it is
     this.reset({ x: 0, y: 0, z: 0 });
   }
 
@@ -72,6 +72,8 @@ export default class Ball {
     this.flow = 0; // grows while the ball keeps its direction
     this.along = 0; // seconds left of rolling along something it cannot pass
     this.lean = 0; // seconds spent leaning on it
+    this.hang = 0; // seconds spent between two banks, off the ground
+    this.hangs = this.y; // and at what height
     this.grounded = false;
     this.wet = false;
     this.events.length = 0;
@@ -107,6 +109,9 @@ export default class Ball {
     this.lean = push > 0.5 && this.along > 0 && (speed < this.topSpeed * 0.3 || this.lean > 0.45) ? this.lean + dt : 0;
     const steps = clamp(Math.ceil((Math.hypot(this.vx, this.vy, this.vz) * dt) / (this.size * 0.1)), 2, 6);
     for (let i = 0; i < steps; i += 1) this.step(dt / steps, wish);
+    // in the air, but not falling: it hangs between two banks, and hops out
+    if (this.grounded || Math.abs(this.y - this.hangs) > this.size * 0.15) { this.hang = 0; this.hangs = this.y; } else if (push > 0.5) this.hang += dt;
+    if (this.hang > 0.7) { this.hang = 0; this.vy = this.size * 7; }
     this.mesh.position.set(this.x, this.y, this.z);
     this.mesh.quaternion.copy(this.turn);
     this.mesh.scale.setScalar(this.size * 0.44);
@@ -139,9 +144,10 @@ export default class Ball {
 
     // the land, and the pond, on which the ball floats
     const h = this.land.height(this.x, this.z);
-    const float = this.water.level - this.size * 0.3;
+    const float = this.land.water(this.x, this.z) - this.size * 0.3;
     const wet = h < float;
-    if (wet !== this.wet) { this.wet = wet; this.events.push(['splash', wet]); }
+    const hot = wet && this.land.hot?.(this.y);
+    if (wet !== this.wet) { this.wet = wet; if (!hot) this.events.push(['splash', wet]); }
     if (wet) { n3[0] = 0; n3[1] = 1; n3[2] = 0; } else this.land.normal(this.x, this.z, n3);
     if (!wet && n3[1] < 0.995) { // a bank narrower than the ball is no slope to lie on: then only the spots below count
       const real = this.land.height(this.x - n3[0] * R, this.z - n3[2] * R);
@@ -149,6 +155,7 @@ export default class Ball {
     }
     const deep = R - (this.y - Math.max(h, float)) * n3[1];
     if (deep > 0) this.shove(n3[0], n3[1], n3[2], deep);
+    let burnt = hot && deep > 0;
     if (R > 0.03) { // banks and ledges beside the middle: a big ball rolls over what stops a small one
       let far = R;
       for (let i = 0; i < RIM.length; i += 1) {
@@ -161,12 +168,14 @@ export default class Ball {
         const into = -(this.vx * n3[0] + this.vy * n3[1] + this.vz * n3[2]);
         if (n3[1] > STEP && n3[1] < 0.9 && into > 0 && push > 0.3) this.vy += into * 0.9;
         this.shove(n3[0], n3[1], n3[2], R - far);
+        burnt ||= hot; // held between the banks
       }
     }
+    if (burnt) { this.vy = this.size * 6; this.grounded = false; this.events.push(['hot']); } // lava: hops across it
 
     // the rim of the level
     const out = Math.hypot(this.x, this.z);
-    const rim = EDGE - R * 0.4;
+    const rim = this.land.edge - R * 0.4;
     if (out > rim) { this.wall = [-this.x / out, -this.z / out]; this.along = 0.12; this.shove(-this.x / out, 0, -this.z / out, out - rim); }
 
     // things
@@ -183,6 +192,7 @@ export default class Ball {
       if (t.need < this.size * 0.1) return;
       if (t.charge > 0) { this.butt(t, hit); return; }
       const into = -(this.vx * hit.x + this.vy * hit.y + this.vz * hit.z);
+      if (t.k.spring) { if (this.vy < this.size * 5) { this.vy = this.size * t.k.spring; this.grounded = false; this.events.push(['boing', t]); } return; }
       const flat = Math.hypot(hit.x, hit.z);
       const loose = !t.k.fixed && !t.plug && t.need < this.size * 2.4; // not much too big: slides away instead of standing firm
       if (flat > 0.75 && into > this.topSpeed * 0.62 && this.bonkWait === 0 && !(loose && t.need < this.size * 1.7)) this.bonk(t, hit, into);
@@ -231,6 +241,7 @@ export default class Ball {
     t.glow = 0;
     const R = this.size / 2;
     if (t.k.id === 'golden_sun') t.scale = Math.min(t.scale, this.size * 1.4); // a big one shrinks to fit
+    if (t.gate) t.scale = t.gate / t.k.need; // so does a lid
     if (!t.spent) this.volume *= 1 + GAIN * (1 - (1 - HEAVY) * clamp(Math.log(this.goalSize / 0.12) / Math.log(3 / 0.12), 0, 1)) * Math.min(1, t.need / this.goalSize) ** FIT;
     this.count += 1;
     this.kinds.set(t.kind, (this.kinds.get(t.kind) ?? 0) + 1);
@@ -315,7 +326,7 @@ export default class Ball {
         S.set(k.middle[0], k.middle[1], k.middle[2]).multiplyScalar(-t.scale * pop).applyQuaternion(t.spin);
         N.compose(V.copy(t.way).multiplyScalar(far).add(S), t.spin, S.setScalar(s));
         M.compose(W.set(this.x, this.y, this.z), this.turn, S.setScalar(1)).multiply(N);
-        const [r, g, b] = t.tint ?? [1, 1, 1];
+        const [r, g, b] = (t.tint ?? WHITE).map((v, c) => v * this.lit[c]);
         const near = t.r > this.size * 0.045 ? 0 : 1;
         if (k.anim) { t.phase += dt * (t.age < 6 ? 1.6 : 0.5) / k.anim.beat; items.batch(t.kind, near).add(M.elements, 0, k.anim.at - k.v[0], k.v[1], k.anim.amp / k.reach, t.phase, r, g, b, t.age < 0.3 ? 1 - t.age / 0.3 : 0, true); } else items.batch(t.kind, near).add(M.elements, 0, 0, 0, 0, 0, r, g, b, t.age < 0.3 ? 1 - t.age / 0.3 : 0, true);
       }

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import describe from '../game/js/catalog.js';
 import Ball from '../game/js/ball.js';
 import Field from '../game/js/field.js';
-import { EDGE, Land, POND } from '../game/js/land.js';
+import { EDGE, Land } from '../game/js/land.js';
 import { plan, sideOf } from '../game/js/level.js';
 import { random } from '../game/js/util.js';
 
@@ -22,8 +22,8 @@ const mean = (l) => l.reduce((a, b) => a + b, 0) / l.length;
     const land = Land.of(sideOf(seed));
     const p = plan(list, land, seed);
     for (let i = 0; i < 6; i += 1) {
-      const field = new Field({ list }, land, POND).fill({ items: p.items.map((o) => ({ ...o })) });
-      const ball = new Ball(field, land, POND, new THREE.Texture());
+      const field = new Field({ list }, land).fill({ items: p.items.map((o) => ({ ...o })) });
+      const ball = new Ball(field, land, new THREE.Texture());
       const a = Math.random() * 6.28;
       const r = Math.sqrt(Math.random()) * spread;
       const [x, z] = spread < 4 ? [p.start.x + Math.sin(a) * r, p.start.z + Math.cos(a) * r] : [Math.sin(a) * r, Math.cos(a) * r];

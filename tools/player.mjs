@@ -1,12 +1,13 @@
-// A test player that knows its way: finds paths around fences, up planks and over ledges its ball can take, and weighs golden suns against what lies near.
-import { EDGE } from '../game/js/land.js';
+// A test player that knows its way: finds paths around fences, up planks and over ledges its ball can take, weighs golden suns against what lies near, and goes down a shaft soon after its ball can lift the lid.
+import { level } from '../game/js/deep.js';
 
 const WAYS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
 export default class Player {
   constructor(ball, field, climbs, { skill = 0.8, random = Math.random } = {}) {
     Object.assign(this, { ball, field, skill, random, avoid: new Map(), time: 0, next: 0, path: null, step: 0, rate: 0.12, out: { x: 0, z: 0 }, reached: [], failed: {}, up: [0, 1, 0] });
-    this.climbs = climbs.map((c) => ({ ...c, long: c.points.reduce((sum, [x, z], i) => (i ? sum + Math.hypot(x - c.points[i - 1][0], z - c.points[i - 1][1]) : 0), 0), sun: field.suns.find((t) => Math.hypot(t.x - c.points.at(-1)[0], t.z - c.points.at(-1)[1]) < 5) }));
+    this.deep = field.suns.some((t) => t.place > 0);
+    this.climbs = climbs.map((c) => ({ ...c, long: c.points.reduce((sum, [x, z], i) => (i ? sum + Math.hypot(x - c.points[i - 1][0], z - c.points[i - 1][1]) : 0), 0), sun: field.suns.find((t) => t.place === c.place && Math.hypot(t.x - c.points.at(-1)[0], t.z - c.points.at(-1)[1]) < 5) }));
   }
 
   /** What is too big or too firm to roll through, in squares, so that the search is quick. */
@@ -33,8 +34,8 @@ export default class Player {
   stand(x, z, y) {
     const { ball, field } = this;
     const D = ball.size;
-    if (Math.hypot(x, z) > EDGE - D * 0.3) return null;
-    const foot = Math.max(field.floor(x, z, y + D * 0.4), field.water.level - D * 0.3);
+    if (Math.hypot(x, z) > field.land.edge - D * 0.3) return null;
+    const foot = Math.max(field.floor(x, z, y + D * 0.4), field.land.water(x, z) - D * 0.3);
     const ground = field.land.height(x, z);
     if (ground > y + D * 0.45) return null;
     if (ground > y + 0.002 && ground > foot - 0.01 && field.land.normal(x, z, this.up)[1] < 0.8) return null; // a bank too steep to roll up
@@ -101,11 +102,25 @@ export default class Player {
     this.walls();
     const { ball, field } = this;
     const D = ball.size;
+    if (this.deep) {
+      this.now = Math.max(this.now ?? 0, Math.floor(level(ball.y - D / 2)));
+      const { now } = this;
+      field.depths = [now, now];
+      const down = this.climbs.find((c) => c.name === 'the way down' && c.place === now && c.size <= ball.grab * 0.98);
+      if (down !== this.down) { this.down = down; this.leave = this.time + 4; }
+      if (down && this.time > this.leave && !(this.avoid.get(down) > this.time)) {
+        const [x, z] = down.points.at(-1);
+        const p = this.find(x, z, 3000);
+        if (p) return { rate: 1, path: p.points, t: { live: true }, long: p.long, name: 'the way down' };
+        this.failed[`way down from ${now}`] = (this.failed[`way down from ${now}`] ?? 0) + 1;
+        this.avoid.set(down, this.time + 5);
+      }
+    }
     const v = ball.topSpeed * 0.8;
     let best = { rate: 0 };
     const list = [];
     const look = (reach) => field.around(ball.x, ball.z, reach, (t) => {
-      if (!t.live || t.need > ball.grab * 0.97 || t.need < D * 0.13 || t.shy > 0 || this.avoid.get(t) > this.time || Math.hypot(t.x, t.z) > EDGE + D * 0.3) return;
+      if (!t.live || t.gate || !field.inView(t) || t.need > ball.grab * 0.97 || t.need < D * 0.13 || t.shy > 0 || this.avoid.get(t) > this.time || Math.hypot(t.x, t.z) > field.land.edge + D * 0.3) return;
       const worth = Math.min(1, t.need / D) ** 2 * (t.k.move ? 0.15 : 1); // animals run off, so only one that sits in the way
       if (t.y > ball.y + D * 0.8) return;
       list.push([worth / (Math.hypot(t.x - ball.x, t.z - ball.z) / v + 0.25), t, worth]);
@@ -123,7 +138,7 @@ export default class Player {
     // a sun is worth its seconds and more
     if (this.time > (this.nextSun ?? 8)) {
       this.nextSun = this.time + 5;
-      this.climbs.filter((c) => c.sun?.live && c.size * 1.03 <= D && (!c.most || D < c.most * 0.85) && !(this.avoid.get(c) > this.time)).sort((a, b) => Math.hypot(a.points[0][0] - ball.x, a.points[0][1] - ball.z) - Math.hypot(b.points[0][0] - ball.x, b.points[0][1] - ball.z)).slice(0, 2).forEach((c) => {
+      this.climbs.filter((c) => c.sun?.live && field.inView(c) && c.size * 1.03 <= D && (!c.most || D < c.most * 0.85) && !(this.avoid.get(c) > this.time)).sort((a, b) => Math.hypot(a.points[0][0] - ball.x, a.points[0][1] - ball.z) - Math.hypot(b.points[0][0] - ball.x, b.points[0][1] - ball.z)).slice(0, 2).forEach((c) => {
         const way = Math.hypot(c.points[0][0] - ball.x, c.points[0][1] - ball.z) * 1.2 + c.long;
         const rate = (9 * Math.max(0.12, this.rate) + 1.2) / (way / v + 1);
         if (way / v > 30 || rate < best.rate * 0.7) return;

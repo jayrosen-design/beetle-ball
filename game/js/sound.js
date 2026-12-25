@@ -152,6 +152,13 @@ export default class Sound {
 
   dash() { if (this.ctx) { const t = this.ctx.currentTime; this.tone('triangle', 220, 660, t, 0.22, 0.14); this.noise(t, 0.3, 0.4, 900, 'bandpass'); } }
 
+  boing() { if (this.ctx) { const t = this.ctx.currentTime; this.tone('sine', 130, 520, t, 0.3, 0.3); this.tone('triangle', 260, 1040, t + 0.02, 0.22, 0.08); } }
+
+  sizzle() { if (this.ctx) { const t = this.ctx.currentTime; this.noise(t, 0.45, 0.5, 3600, 'highpass'); this.tone('sine', 190, 70, t, 0.22, 0.25); } }
+
+  /** Down a shaft. */
+  fall() { if (this.ctx) { const t = this.ctx.currentTime; this.tone('sine', 1100, 180, t, 1.3, 0.12, this.out, 0.1); this.noise(t, 1.4, 0.35, 700, 'bandpass'); } }
+
   tick() { if (this.ctx) this.tone('square', 1200, 1180, this.ctx.currentTime, 0.05, 0.05); }
 
   /** A short run of notes: a wish come true, a landmark, the end. */
@@ -170,11 +177,12 @@ export default class Sound {
 
   // ---- the tune: a plucked melody over a bass and a shaker, new for every run ----
 
-  play(seed) {
+  /** low: how many half tones lower than in the garden. */
+  play(seed, low = 0) {
     this.stop();
     if (!this.ctx) return;
     const R = random(seed * 13 + 5);
-    const key = 55 + Math.floor(R() * 5);
+    const key = 55 - low + Math.floor(R() * 5);
     const chords = R.pick([[0, 9, 5, 7], [0, 5, 2, 7], [0, 4, 5, 7], [5, 7, 4, 9]]);
     const minor = new Set([2, 4, 9]);
     const phrase = Array.from({ length: 16 }, (_, i) => (R.chance(i % 4 === 0 ? 0.92 : 0.55) ? Math.floor(R() * 6) : null));

@@ -4,15 +4,15 @@ import {
 } from './util.js';
 
 const CELL = 2.5;
+const WHITE = [1, 1, 1];
 const CROSS = new Set(['goat', 'rooster', 'turkey', 'muscovy']); // these go for a ball that is smaller than they are
 const SWAY = { corn_stalk: 0.05, sunflower: 0.05, cattail: 0.06 };
 
 export default class Field {
-  constructor(items, land, water) {
+  constructor(items, land) {
     this.items = items;
     this.kinds = items.list;
     this.land = land;
-    this.water = water;
     this.hit = { depth: 0, x: 0, y: 0, z: 0 };
     this.things = [];
     this.cells = new Map();
@@ -20,19 +20,21 @@ export default class Field {
     this.falling = [];
     this.suns = [];
     this.stats = { drawn: 0, kinds: 0 };
+    this.light = null; // underground: gives the painted light at a spot
+    this.depths = null; // underground: the places in view, from one to another
   }
 
   fill(plan) {
     this.things = plan.items.map((p) => {
       const k = this.kinds[p.kind];
       return {
-        ...p, k, need: k.need * p.scale, r: k.radius * p.scale, rise: Math.abs(Math.sin(p.pitch)) * k.flat * p.scale, live: true, held: false, fade: 1, glow: 0, vy: 0, phase: Math.random(), m: new Float32Array(16), cells: [],
+        ...p, k, need: p.gate ?? k.need * p.scale, r: k.radius * p.scale, rise: Math.abs(Math.sin(p.pitch)) * k.flat * p.scale, live: true, held: false, fade: 1, glow: 0, vy: 0, phase: Math.random(), m: new Float32Array(16), cells: [],
       };
     });
     this.things.forEach((t) => {
       const it = t;
       if (it.on !== null) { it.deck = this.things[it.on]; it.deck.load = true; }
-      if (!it.deck && this.overWater(it.x, it.z)) it.y = Math.max(it.y, this.water.level - it.k.dims[1] * it.scale * (it.k.id === 'lily_pad' ? 0.1 : 0.24));
+      if (!it.deck && this.overWater(it.x, it.z)) it.y = Math.max(it.y, this.land.water(it.x, it.z) - it.k.dims[1] * it.scale * (it.k.id === 'lily_pad' ? 0.1 : 0.24));
       it.home = [it.x, it.y, it.z];
       if (it.k.move && it.k.move !== 'stay') { it.goal = [it.x, it.z]; it.wait = Math.random() * 4; it.speed = 0; it.high = it.k.move === 'fly' ? it.need * (0.7 + Math.random() * 0.8) : 0; this.movers.push(it); }
       if (it.k.id === 'golden_sun') this.suns.push(it);
@@ -42,9 +44,12 @@ export default class Field {
     return this;
   }
 
+  /** Underground only what lies in the places in view counts. */
+  inView(t) { return !this.depths || (t.place >= this.depths[0] && t.place <= this.depths[1]); }
+
   /** The highest flat thing or land under a spot, below a ceiling: what feet and falling things land on. */
   floor(x, z, ceiling = Infinity) {
-    let y = Math.max(this.land.height(x, z), this.water.level);
+    let y = Math.max(this.land.height(x, z), this.land.water(x, z));
     this.under = null; // the thing found there, if it is not the land
     this.around(x, z, 0.01, (t) => {
       const top = t.k.stand ? topAt(t.k.parts, t, x, z, ceiling) : null;
@@ -53,7 +58,7 @@ export default class Field {
     return y;
   }
 
-  overWater(x, z) { return this.land.height(x, z) < this.water.level; }
+  overWater(x, z) { return this.land.height(x, z) < this.land.water(x, z); }
 
   /** Is a spot still on the thing that carries this one, at the same height? */
   onDeck(t, x, z) {
@@ -217,7 +222,7 @@ export default class Field {
       t.y += t.vy * dt;
       t.shy = Math.max(0, (t.shy ?? 0) - dt);
       const wet = this.overWater(t.x, t.z);
-      const floor = wet ? Math.max(this.land.height(t.x, t.z), this.water.level - t.r * 0.3) : this.floor(t.x, t.z, t.y - t.vy * dt + 0.01 + t.r * 0.1);
+      const floor = wet ? Math.max(this.land.height(t.x, t.z), this.land.water(t.x, t.z) - t.r * 0.3) : this.floor(t.x, t.z, t.y - t.vy * dt + 0.01 + t.r * 0.1);
       if (t.y <= floor) { t.y = floor; if (Math.abs(t.vy) > D * 1.4) { t.vy *= -0.4; t.vx = (t.vx ?? 0) * 0.5; t.vz = (t.vz ?? 0) * 0.5; } else { t.vx = 0; t.vz = 0; t.vy = 0; if (!t.shy) { this.falling.splice(i, 1); if (this.under && !wet) { t.deck = this.under; t.deck.load = true; } t.home = [t.x, t.y, t.z]; } } }
       this.pose(t);
       if (!t.live) this.falling.splice(i, 1);
@@ -274,12 +279,12 @@ export default class Field {
         let [nx, nz] = [t.x + Math.sin(t.rot) * step, t.z + Math.cos(t.rot) * step];
         const edge = t.deck ? !this.onDeck(t, nx, nz) : Math.abs(this.land.height(nx, nz) - this.land.height(t.x, t.z)) > step * 1.2 + 1e-4;
         if (edge) { [nx, nz] = [t.x, t.z]; t.goal = [t.home[0], t.home[2]]; } // stays off edges and banks
-        if (t.home[1] < this.water.level + 0.02 && this.overWater(t.x, t.z) && !this.overWater(nx, nz)) { [nx, nz] = [t.x, t.z]; t.goal = [t.home[0], t.home[2]]; }
+        if (t.home[1] < this.land.water(t.x, t.z) + 0.02 && this.overWater(t.x, t.z) && !this.overWater(nx, nz)) { [nx, nz] = [t.x, t.z]; t.goal = [t.home[0], t.home[2]]; }
         this.shift(t, nx, nz);
         if (wary) { t.home[0] = nx; t.home[2] = nz; }
         const floor = t.deck ? t.home[1] : this.land.height(nx, nz);
         const wet = !t.deck && this.overWater(nx, nz);
-        const base = wet ? this.water.level - t.k.dims[1] * t.scale * 0.24 : floor;
+        const base = wet ? this.land.water(nx, nz) - t.k.dims[1] * t.scale * 0.24 : floor;
         let lift = 0;
         if (wild === 'fly') lift = t.high * (1 + 0.35 * Math.sin(time * 1.7 + t.phase * 0.02 + t.home[0] * 3));
         if (wild === 'hop') { const f = (t.phase % 1); lift = t.speed > body * 0.1 ? Math.sin(f * Math.PI) * body * 0.22 : 0; }
@@ -303,7 +308,7 @@ export default class Field {
     const reach = D * 1.9;
     for (let i = 0; i < this.things.length; i += 1) {
       const t = this.things[i];
-      if (t.live && t.need > tiny) {
+      if (t.live && t.need > tiny && this.inView(t)) {
         const { r, k } = t;
         const [x, y, z] = [t.x - ex, t.y + k.middle[1] * t.scale - ey, t.z - ez];
         const d = Math.sqrt(x * x + y * y + z * z);
@@ -326,7 +331,11 @@ export default class Field {
               t.glow * (0.75 + 0.25 * Math.sin(time * 6 + t.phase * 6));
             const far = r < d * (k.foliage ? 0.13 : 0.075) / detail ? 1 : 0;
             const cast = shade > 0 && r > D * 0.05 && Math.hypot(t.x - ball.x, t.z - ball.z) < shade + r * 2.5;
-            const [cr, cg, cb] = t.tint ?? [1, 1, 1];
+            let [cr, cg, cb] = t.tint ?? WHITE;
+            if (this.light) {
+              if (!t.lit || k.move || t.vy) { t.lit = this.light(t.x, t.z, t.lit ?? [1, 1, 1]); const most = Math.max(1, Math.max(...t.lit) / (k.shine ? 1 : 1.5)); t.lit.forEach((v, c) => { t.lit[c] = v / most; }); } // what glows itself would turn white
+              cr *= t.lit[0]; cg *= t.lit[1]; cb *= t.lit[2];
+            }
             const sway = k.foliage ? 0.035 : SWAY[k.id] ?? 0;
             if (k.anim) items.batch(t.kind, far).add(t.m, 0, k.anim.at - k.v[0], k.v[1], k.anim.amp / k.reach, k.move === 'stay' ? t.phase + time / k.anim.beat : t.phase, cr, cg, cb, g, cast);
             else items.batch(t.kind, far).add(t.m, 0, 0, -sway, 0, time * 1.6 + t.x + t.z, cr, cg, cb, g, cast);

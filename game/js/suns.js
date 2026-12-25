@@ -55,10 +55,10 @@ export default class Suns {
 
   get found() { return this.list.filter((s) => s.t.held || !s.t.live).length; }
 
-  update(time, size) {
+  update(time, size, field) {
     let n = 0;
     this.list.forEach(({ t, size: need }) => {
-      if (!t.live) return;
+      if (!t.live || !field.inView(t)) return;
       this.mesh.setMatrixAt(n, M.makeTranslation(t.x, t.y + t.k.dims[1] * t.scale * 0.5, t.z));
       this.state.setXY(n, t.scale * 0.4, size >= need ? 1 : 0);
       n += 1;
