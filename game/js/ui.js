@@ -1,0 +1,161 @@
+// Everything on the page around the 3D view.
+import { RANKS } from './catalog.js';
+import { clamp, sizeText } from './util.js';
+
+const $ = (id) => document.getElementById(id);
+const ACROSS = 16;
+const STAR = '<path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5-5.9-3.2-5.9 3.2 1.2-6.5L2.5 9.5l6.6-.9z"/>';
+const LADDER = ['ladybug', 'strawberry', 'cookie', 'lemon', 'cupcake', 'teapot', 'cat', 'garden_gnome', 'pig', 'cow', 'tractor', 'apple_tree', 'farmhouse', 'barn'];
+
+export default class Ui {
+  constructor(list) {
+    this.list = list;
+    this.rows = Math.ceil(list.length / ACROSS);
+    this.byId = Object.fromEntries(list.map((k, i) => [k.id, i]));
+    this.ladder = LADDER.map((id) => this.byId[id]).sort((a, b) => list[a].need - list[b].need);
+    this.finds = [];
+    this.text = {};
+  }
+
+  view(name) {
+    document.body.dataset.view = name;
+    $('hud').inert = name !== 'play';
+    if (name === 'play') document.activeElement?.blur(); // or the pressed button keeps the keys for a moment
+  }
+
+  on(id, act) { $(id).addEventListener('click', act); }
+
+  icon(el, kind) {
+    const [x, y] = [kind % ACROSS, Math.floor(kind / ACROSS)];
+    el.style.backgroundPosition = `${(x / (ACROSS - 1)) * 100}% ${(y / (this.rows - 1)) * 100}%`; // eslint-disable-line no-param-reassign
+    return el;
+  }
+
+  /** Changes a text only when it differs, so that the page is not laid out again every frame. */
+  put(id, value) { if (this.text[id] !== value) { this.text[id] = value; $(id).textContent = value; } }
+
+  begin(timed) {
+    this.next = null;
+    this.finds.length = 0;
+    $('find').classList.remove('show');
+    $('cheer').classList.remove('show');
+    $('clock').hidden = !timed;
+    $('clock').className = 'clock';
+    this.wish(null);
+  }
+
+  /** Returns the kind that has just come within reach, if any. */
+  size(ball) {
+    const [n, unit] = sizeText(ball.size);
+    this.put('size', n);
+    this.put('unit', unit);
+    const { list, ladder } = this;
+    const at = ladder.findIndex((k) => list[k].need > ball.grab);
+    const now = at < 0 ? null : ladder[at];
+    const from = at > 0 ? list[ladder[at - 1]].need : 0.03;
+    const share = now === null ? 1 : clamp(Math.log(ball.size / from) / Math.log(list[now].need / from), 0, 1);
+    const ring = `${(share * 100).toFixed(1)} 100`;
+    if (ring !== this.ring) { this.ring = ring; $('ring').style.strokeDasharray = ring; }
+    let reached = null;
+    if (now !== this.next) {
+      if (this.next !== null && this.next !== undefined) reached = this.next;
+      this.next = now;
+      $('next').hidden = now === null;
+      if (now !== null) { this.icon($('nextIcon'), now); this.put('nextName', list[now].name); }
+    }
+    return reached;
+  }
+
+  clock(left) {
+    const s = Math.max(0, Math.ceil(left));
+    const text = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    if (this.text.clock === text) return false;
+    this.put('clock', text);
+    $('clock').className = `clock${s <= 10 ? ' last' : ''}${s <= 45 && s > 10 ? ' late' : ''}`;
+    return s <= 10;
+  }
+
+  find(kind, fresh) {
+    if (fresh) this.finds.push(kind);
+    const now = performance.now();
+    if (!fresh && now < (this.holdFind ?? 0)) return;
+    if (now < (this.nextFind ?? 0)) return;
+    const shown = this.finds.length ? this.finds.pop() : kind;
+    const isNew = fresh || shown !== kind;
+    this.finds.length = Math.min(this.finds.length, 2);
+    this.nextFind = now + 260;
+    this.holdFind = isNew ? now + 1100 : now;
+    this.icon($('findIcon'), shown);
+    this.put('findName', this.list[shown].name);
+    $('find').className = `find show${isNew ? ' new' : ''}`;
+    clearTimeout(this.findOff);
+    this.findOff = setTimeout(() => $('find').classList.remove('show'), 2200);
+  }
+
+  cheer(text) {
+    const c = $('cheer');
+    c.classList.remove('show');
+    c.textContent = text;
+    c.getBoundingClientRect(); // starts the animation again
+    c.classList.add('show');
+  }
+
+  hint(text) {
+    if (text) $('hint').textContent = text;
+    $('hint').classList.toggle('show', Boolean(text));
+  }
+
+  wish(w) {
+    const el = $('wish');
+    el.classList.remove('done');
+    el.hidden = !w;
+    if (!w) return;
+    this.icon($('wishIcon'), w.kind);
+    this.put('wishText', w.name);
+    this.put('wishCount', `${w.have} of ${w.want} for +${w.gain} s`);
+    if (w.have >= w.want) el.classList.add('done');
+  }
+
+  dash(share) {
+    const v = `${Math.round(share * 100)}%`;
+    if (v !== this.ready) { this.ready = v; $('dash').style.setProperty('--ready', v); }
+  }
+
+  sound(on) { $('sound').textContent = on ? 'Sound on' : 'Sound off'; $('sound').setAttribute('aria-pressed', String(on)); }
+
+  title(saved) {
+    const [n, unit] = sizeText(saved.best || 0);
+    $('best').textContent = saved.best ? `Best ball ${n} ${unit}` : '';
+    $('bookCount').textContent = saved.found.length ? `${saved.found.length}/${this.list.length}` : '';
+  }
+
+  over(r) {
+    const [n, unit] = sizeText(r.size);
+    $('overTitle').textContent = r.title;
+    $('stars').innerHTML = [1, 2, 3].map((i) => `<svg viewBox="0 0 24 24" class="${r.stars >= i ? 'on' : ''}" aria-hidden="true">${STAR}</svg>`).join('');
+    $('stars').setAttribute('aria-label', `${r.stars} of 3 stars`);
+    $('overSize').textContent = `${n} ${unit}`;
+    const rank = [...RANKS].reverse().find(([s]) => r.size >= s)[1];
+    $('overRank').textContent = `${r.best ? 'New best! ' : ''}As big as: ${rank}`;
+    $('overThings').textContent = r.things;
+    $('overKinds').textContent = r.kinds;
+    $('overNew').textContent = r.fresh;
+    $('overTop').replaceChildren(...r.top.map((k) => { const i = document.createElement('i'); i.className = 'icon'; i.title = this.list[k].name; return this.icon(i, k); }));
+  }
+
+  book(found) {
+    const have = new Set(found);
+    $('bookLine').textContent = `${have.size} of ${this.list.length} found`;
+    $('shelf').replaceChildren(...this.list.map((k, i) => i).sort((a, b) => this.list[a].need - this.list[b].need).map((i) => {
+      const f = document.createElement('figure');
+      const known = have.has(this.list[i].id);
+      f.className = known ? '' : 'hiddenOne';
+      const pic = document.createElement('i');
+      pic.className = 'icon';
+      const name = document.createElement('figcaption');
+      name.textContent = known ? this.list[i].name : '?';
+      f.append(this.icon(pic, i), name);
+      return f;
+    }));
+  }
+}

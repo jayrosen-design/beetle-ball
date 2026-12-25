@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Beetle Ball</title>
+<meta name="claude:search" content="Beetle Ball is a 3D browser game about a green dung beetle rolling a ball that grows by picking things up. Level 1, Petal Patch Farm: start at 4 cm among seeds and flowers and grow until the ball can roll up cows, trees and the barn. One-thumb play on phones, keyboard on desktop.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2f6b3c">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+</head>
+<body data-view="loading">
+<canvas id="world" aria-label="Beetle Ball, a 3D garden and farm"></canvas>
+<div class="shade" aria-hidden="true"></div>
+<div id="stick" hidden aria-hidden="true"><i></i></div>
+
+<div class="hud" id="hud" inert>
+  <div class="dial" id="dial">
+    <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="51"/><circle id="ring" cx="60" cy="60" r="51" pathLength="100"/></svg>
+    <p><b id="size">4.0</b><span id="unit">cm</span></p>
+  </div>
+  <div class="next" id="next"><i class="icon" id="nextIcon"></i><p><span>Next</span><b id="nextName">Button</b></p></div>
+  <div class="wish" id="wish" hidden><i class="icon" id="wishIcon"></i><p><b id="wishText"></b><span id="wishCount"></span></p></div>
+  <p class="clock" id="clock" role="timer">5:00</p>
+  <button class="round pause" id="pause" type="button" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
+  <div class="find" id="find" aria-hidden="true"><i class="icon" id="findIcon"></i><b id="findName"></b><em id="findNew">New</em></div>
+  <button class="round dash" id="dash" type="button" aria-label="Dash"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6l6 6-6 6M12 6l6 6-6 6"/></svg></button>
+  <p class="cheer" id="cheer" aria-live="polite"></p>
+  <p class="hint" id="hint"></p>
+</div>
+
+<main class="card title" id="title">
+  <h1><span>Beetle</span> <span>Ball</span></h1>
+  <p class="lead">Roll it up. Start with seeds, finish with the barn.</p>
+  <div class="row">
+    <button class="big" id="play" type="button">Play</button>
+    <button class="plain" id="free" type="button">Free roll</button>
+    <button class="plain" id="book" type="button">Collection <span id="bookCount"></span></button>
+  </div>
+  <p class="best" id="best"></p>
+</main>
+
+<div class="card paused" id="paused" role="dialog" aria-labelledby="pausedTitle">
+  <h2 id="pausedTitle">Paused</h2>
+  <div class="column">
+    <button class="big" id="resume" type="button">Keep rolling</button>
+    <button class="plain" id="restart" type="button">Start over</button>
+    <button class="plain" id="sound" type="button" aria-pressed="true">Sound on</button>
+    <button class="plain" id="quit" type="button">Main menu</button>
+  </div>
+</div>
+
+<div class="card over" id="over" role="dialog" aria-labelledby="overTitle">
+  <h2 id="overTitle">Time!</h2>
+  <p class="stars" id="stars"></p>
+  <p class="result"><b id="overSize"></b><span id="overRank"></span></p>
+  <dl><div><dt>Things</dt><dd id="overThings"></dd></div><div><dt>Kinds</dt><dd id="overKinds"></dd></div><div><dt>New finds</dt><dd id="overNew"></dd></div></dl>
+  <div class="top" id="overTop"></div>
+  <div class="row"><button class="big" id="again" type="button">Again</button><button class="plain" id="home" type="button">Main menu</button></div>
+</div>
+
+<div class="card collection" id="collection" role="dialog" aria-labelledby="bookTitle">
+  <header><h2 id="bookTitle">Collection</h2><p id="bookLine"></p><button class="round" id="bookClose" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="shelf" id="shelf" tabindex="0"></div>
+</div>
+
+<div class="loading" id="loading"><div class="egg"><i id="bar"></i></div><p id="loadText">Waking the beetle</p></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
