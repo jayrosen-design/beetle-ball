@@ -1,8 +1,8 @@
 # Beetle Ball
 
-[![A ball of dung rolls up fences, cows, a farmhouse and finally the barn](docs/demo.webp)](docs/demo.mp4)
+[![A ball of dung rolls up lunch, fences, cows and the barn, then lost toys, treasure, crystals and volcanoes underground](docs/trailer.webp)](docs/trailer.mp4)
 
-**[Watch the demo video](docs/demo.mp4)** (40 seconds, with sound)
+**[Watch the trailer](docs/trailer.mp4)** (60 seconds, with sound)
 
 A 3D browser game for phones and computers. You are a green dung beetle, and your ball picks up everything smaller than itself. Start at 4 cm among seeds and petals, and finish almost 10 m wide.
 
@@ -29,6 +29,10 @@ Each place is closed at the bottom by a lid that is also the next thing to roll 
 
 ## Petal Patch Farm
 
+[![A ball of dung rolls up fences, cows, a farmhouse and finally the barn](docs/demo.webp)](docs/demo.mp4)
+
+**[Watch the farm video](docs/demo.mp4)** (40 seconds, with sound)
+
 | | |
 |---|---|
 | ![A 5 cm ball among clover, dice and cherries](docs/start.jpg) | ![A ball with barrels on it rips through the picket fences](docs/fences.jpg) |
@@ -43,7 +47,7 @@ On a phone, one thumb does everything:
 <img src="docs/phone-barn.jpg" width="240" alt="Phone screen with the barn on a ball almost 10 m wide">
 </p>
 
-The video and pictures were taken in the game while a computer player rolled. Shots without the size and clock use a closer camera than the player gets.
+The videos and pictures were taken in the game while a computer player rolled. Shots without the size and clock use a closer camera than the player gets.
 
 ## Play
 
@@ -74,7 +78,7 @@ Open the address it prints. The game is the `game/` folder: plain files with no 
 - `game/js/input.js`, `ui.js`, `sound.js`: controls, screens, sound (all sound is made in code)
 - `game/data/`: packed models and pictures, made by the tools below
 - `tools/`: everything that makes or tests the game
-- `docs/`: the video and pictures on this page
+- `docs/`: the videos and pictures on this page
 
 ## Tuning
 
