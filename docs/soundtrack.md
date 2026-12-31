@@ -1,5 +1,7 @@
 # Beetle Ball: soundtrack list for Suno v6.1
 
+All 20 songs are made and play in the game. Below: when each one plays, and the prompt it came from.
+
 20 instrumental tracks. The spirit is Katamari Damacy's: sunny Shibuya-kei, lounge, samba, big band and toy instruments, played with a straight face. One tune runs through all of it, a five-note hook that climbs like a growing ball.
 
 ## Settings for every track
@@ -34,21 +36,21 @@ Instrumental lounge bossa nova, 96 BPM, C major. Vibraphone plays a relaxed vers
 ```
 
 ### 3. Last Thirty Seconds
-Takes over when the clock runs low. 0:45
+Takes over when 30 seconds are left. 0:45
 
 ```
 Instrumental frantic toy orchestra, 168 BPM, A minor to C major. Racing xylophone, pizzicato strings, snare rolls, slide whistle, tuba on every beat, ticking woodblock like a clock. Funny panic, not scary. Rises a key halfway, ends on one big hit. No vocals.
 ```
 
 ### 4. Look How Big!
-Results after a good round. 1:00
+Results with one or two stars. 1:00
 
 ```
 Instrumental triumphant big band samba, 132 BPM, C major. Full brass plays a climbing five-note hook, piccolo trills, timpani, surdo drums, whistles and tambourine. Parade joy with confetti in the air. Opens with a brass fanfare, settles into a dance groove that loops. No vocals.
 ```
 
 ### 5. A Small Ball Is Also a Ball
-Results after a small round. 0:45
+Results without a star. 0:45
 
 ```
 Instrumental gentle comedy waltz, 92 BPM, C major. Slightly out-of-tune upright piano, clarinet, pizzicato cello and music box. A climbing five-note hook that stops one note short, then smiles and tries again. Kind and encouraging, short, seamless loop. No vocals.
@@ -126,14 +128,14 @@ Instrumental East African acoustic groove, 104 BPM, C major. Kalimba plays a cli
 ```
 
 ### 15. The Great Migration
-Ball from 30 cm to 1.5 m, herds on the move. 3:00, loops
+Ball from 30 cm to 80 cm, herds on the move. 3:00, loops
 
 ```
 Instrumental Kenyan benga guitar band, 136 BPM, C major. Two bright interlocking electric guitars, bubbling melodic bass, driving ngoma drums, cowbell, shakers, short brass riffs. Dancing, dusty, hundreds of hooves. Climbing five-note hook passed between guitars and marimba. Seamless loop, no vocals.
 ```
 
 ### 16. Is That Rock Playing Music?
-The first clues that something is off. 1:30, loops
+Ball over 80 cm, until the sky falls: something is off. 1:30, loops
 
 ```
 Instrumental kalimba and marimba groove slowly invaded by theme-park muzak, 112 BPM, C major. Hand drums and wooden flute begin honestly, then a cheesy Hammond organ, tinny loudspeaker brass and a distant carousel organ creep in and take over the melody. Suspicious, deadpan funny. Seamless loop, no vocals.
@@ -147,7 +149,7 @@ Instrumental grand reveal, 128 BPM, C major. Two bars of near silence with one k
 ```
 
 ### 18. Bug Gardens Forever
-Ball over 1.5 m, loose in the theme park. 3:00, loops
+A minute after the sky falls, loose in the theme park. 3:00, loops
 
 ```
 Instrumental samba meets carousel, 146 BPM, C major. Steam organ and brass section share a climbing five-note hook, benga guitars and ngoma drums keep the savanna underneath, slap bass, glockenspiel, whooshing risers like a roller coaster cresting. Bright, crowded, gleefully out of control. Seamless loop, no vocals.
@@ -163,7 +165,7 @@ Instrumental easygoing Shibuya-kei lounge, 108 BPM, C major. Rhodes piano, nylon
 ```
 
 ### 20. We Are All One Ball
-Credits. 3:00
+Results with three stars. 3:00
 
 ```
 Instrumental heartfelt finale, 100 BPM, C major. Begins with lone toy piano playing a climbing five-note hook, then kalimba, banjo, vibraphone and steam organ join one after another, ending in a warm big band with strings. Sentimental, grand and a bit silly. Slows down for a last quiet toy piano phrase. No vocals.
@@ -175,7 +177,7 @@ Start with 1, 7, 13, 15 and 18, then 3 and 4. That covers the title, the middle 
 
 ## Making and using them
 
-- **Loops:** Suno has no loop switch. Pick the take with the steadiest groove, then cut it on a bar line at both ends.
+- **Loops:** Suno has no loop switch. The game plays each song to its end and starts it again.
 - **Downloads:** Pro allows 20 a month and Premier 60, and unused ones expire. This list fits one month of Pro, so listen to everything on Suno first and download only the takes you keep.
 - **Rights:** only songs you download on a paid plan carry commercial rights, which Suno says include video games. Remixes are excluded, and Suno does not promise that the music can be copyrighted.
-- **Files for the game:** MP3 or M4A at about 128 kbit/s. Three minutes is then close to 3 MB, so the game should load each level's music when that level starts.
+- **Files in the game:** `game/music/`, MP3 at 128 kbit/s, 40 MB in all, evened out to the same loudness. A song is fetched shortly before it is needed, so a first round takes 9 to 13 MB of music.

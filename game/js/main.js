@@ -18,6 +18,9 @@ import LEVELS from './levels.js';
 import { noise, softenShadows } from './maps.js';
 import Mirror from './mirror.js';
 import { PaintedSky, Ride } from './moving.js';
+import {
+  COLLECTION, FREE, HURRY, PRIZES, THEME,
+} from './music.js';
 import steer from './pilot.js';
 import Sky from './sky.js';
 import Sound from './sound.js';
@@ -160,6 +163,8 @@ class Game {
     this.moved = 0;
     this.hush = 0;
     this.burnt = 0;
+    this.opened = -99; // when the sky came down
+    this.hurry = false;
     this.lead = null;
     this.follow(1, true);
   }
@@ -195,7 +200,6 @@ class Game {
     this.ui.view('play');
     this.input.release();
     this.input.on = true;
-    this.sound.play(this.seed, this.level.deep ? 5 : 0);
     this.ui.depth(0);
     this.ui.cheer(mode === 'play' ? 'Roll!' : 'Free roll');
     this.ui.hint(touch ? 'Drag anywhere to roll' : 'Roll with WASD, arrow keys or by dragging');
@@ -204,7 +208,6 @@ class Game {
 
   menu() {
     this.input.on = false;
-    this.sound.stop();
     this.begin(1 + Math.floor(Math.random() * 1e6), 'title');
     this.ui.title(saved);
     this.ui.view('title');
@@ -231,10 +234,11 @@ class Game {
     this.input.on = false;
     this.input.release();
     this.beetle.cheer(30);
-    this.sound.stop();
     this.sound.chime([67, 72, 76, 79, 84, 79, 84], 0.13, 0.16);
     this.ui.cheer('Time!');
   }
+
+  stars() { return this.level.stars.filter((s) => this.ball.goalSize >= s).length; }
 
   results() {
     const { ball } = this;
@@ -245,7 +249,7 @@ class Game {
     keep();
     const { list } = this.items;
     this.ui.over({
-      title: ball.goalSize >= stars[2] ? last[2] : 'Time!', stars: stars.filter((s) => ball.goalSize >= s).length, size: ball.goalSize, best, things: ball.count, kinds: ball.kinds.size, fresh: this.fresh.length, suns: `${this.suns.found}/${this.suns.list.length}`, top: [...ball.kinds.keys()].sort((a, b) => list[b].need - list[a].need).slice(0, 5),
+      title: ball.goalSize >= stars[2] ? last[2] : 'Time!', stars: this.stars(), size: ball.goalSize, best, things: ball.count, kinds: ball.kinds.size, fresh: this.fresh.length, suns: `${this.suns.found}/${this.suns.list.length}`, top: [...ball.kinds.keys()].sort((a, b) => list[b].need - list[a].need).slice(0, 5),
     });
     this.ui.view('over');
     document.getElementById('again').focus({ preventScroll: true });
@@ -371,6 +375,7 @@ class Game {
     this.painted.update(dt);
     if (this.painted.open && !this.place) {
       this.place = 1;
+      this.opened = this.clock;
       this.field.depths = [0, 1];
       this.hush = this.clock + 4;
       if (this.mode !== 'title') { this.ui.cheer(this.level.opened); this.sound.chime([55, 62, 67, 74, 79, 86], 0.13, 0.16); this.beetle.cheer(2); this.shake = 1; }
@@ -378,6 +383,24 @@ class Game {
     if (!this.place) return;
     this.reveal = Math.min(1, this.reveal + dt / 5);
     this.rides.forEach((r) => r.update(dt));
+  }
+
+  /** Picks the song for this moment, and gets the next ones ready. */
+  tune() {
+    const { sound, level, mode } = this;
+    if (mode === 'title') { sound.song(document.body.dataset.view === 'book' ? COLLECTION : THEME, 0.34, []); return; }
+    const prize = PRIZES[this.stars()];
+    if (this.ended) { sound.song(mode === 'over' ? prize : null, 0.34, []); return; }
+    this.hurry = mode === 'play' && this.left < (this.hurry ? 40 : 30); // golden suns can bring it back up
+    const far = level.deep ? this.place : this.ball.size;
+    let song = level.songs.findLast(([from]) => far >= from)[1];
+    const soon = [level.songs.find(([from]) => far < from)?.[1] ?? level.park?.[0]];
+    if (level.park && this.place) [song, soon[0]] = [level.park[1], level.park[1]];
+    if (mode === 'free') [song, soon[0]] = [FREE, level.park?.[0]];
+    if (level.park && this.clock - this.opened < 58) [song] = level.park;
+    if (mode === 'play' && this.left < 90) soon.push(HURRY);
+    if (mode === 'play' && this.left < 20) soon.push(prize);
+    sound.song(this.hurry ? HURRY : song, 0.24, soon.filter(Boolean));
   }
 
   coach(dt) {
@@ -524,6 +547,7 @@ class Game {
     this.follow(real);
     this.draw(real);
     this.adapt(real);
+    if (now > (this.tuned ?? 0)) { this.tuned = now + 250; this.tune(); }
   }
 
   /** Fewer pixels when frames come late, then a plainer picture; more pixels when there is room. */
@@ -579,10 +603,11 @@ async function main() {
   ui.on('pause', () => game.pause());
   ui.on('resume', () => game.pause(false));
   ui.on('dash', () => game.dash());
-  ui.on('sound', () => { saved.sound = !saved.sound; keep(); game.sound.set(saved.sound); ui.sound(saved.sound); });
+  ['sound', 'mute'].forEach((id) => ui.on(id, () => { saved.sound = !saved.sound; keep(); game.sound.set(saved.sound); ui.sound(saved.sound); }));
   ui.on('book', () => { ui.book(saved.found); ui.view('book'); });
   ui.on('bookClose', () => ui.view('title'));
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { keep(); game.pause(); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { keep(); game.pause(); } if (!game.held) game.sound.sleep(document.hidden); });
+  ['pointerup', 'click', 'keydown'].forEach((n) => window.addEventListener(n, () => { if (!game.held) game.sound.wake(); })); // the title has music too
   ui.sound(saved.sound);
   ui.title(saved);
   game.frame(performance.now());

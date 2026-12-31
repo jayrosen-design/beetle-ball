@@ -131,7 +131,10 @@ export default class Ui {
     if (v !== this.ready) { this.ready = v; $('dash').style.setProperty('--ready', v); }
   }
 
-  sound(on) { $('sound').textContent = on ? 'Sound on' : 'Sound off'; $('sound').setAttribute('aria-pressed', String(on)); }
+  sound(on) {
+    $('sound').textContent = on ? 'Sound on' : 'Sound off';
+    ['sound', 'mute'].forEach((id) => $(id).setAttribute('aria-pressed', String(on)));
+  }
 
   title(saved) {
     const best = saved[this.level.best];

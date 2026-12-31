@@ -22,6 +22,7 @@ const LEVELS = {
     plan,
     moods: (n) => [pick(MOODS, n)],
     stars: [1.5, 4, 9.3], // metres
+    songs: [[0, 'seeds-first'], [0.3, 'everything-must-roll'], [3, 'here-comes-the-barn']], // from which size of the ball on
     last: ['barn', 'The barn!', 'The whole farm!'],
     // what the dial calls next: a kind, or a kind with the ball it takes here
     ladder: ['ladybug', 'strawberry', 'cookie', 'lemon', 'cupcake', 'teapot', 'cat', 'garden_gnome', 'pig', 'cow', 'tractor', 'apple_tree', 'farmhouse', 'barn'],
@@ -39,6 +40,7 @@ const LEVELS = {
     title: (seed) => 2 + (seed % 5),
     moods: (n) => [pick(MOODS, n), ...DEPTHS.slice(1)],
     stars: [1.3, 5, 9.3],
+    songs: [[0, 'ant-traffic'], [2, 'things-people-lost'], [4, 'temple-of-the-golden-scarab'], [5, 'mushroom-lights'], [6, 'heart-of-the-earth']], // from which place on
     last: ['earth_core', 'The heart of the Earth!', 'All the way down!'],
     ladder: [['ladybug', 0.02], 'strawberry', ['ant', 0.045], ['button', 0.065], ['soldier_ant', 0.1], ['queen_ant', 0.17], ['old_coin', 0.2], ['teddy_bear', 0.3], ['manhole_cover', 0.5], ['mammoth_tusk', 0.9], ['ammonite', 1.3], ['chariot', 2], ['sun_disc', 2.8], ['giant_mushroom', 4.3], ['diamond', 5], ['boring_machine', 7], ['earth_core', 9.3]], // the lids of the shafts are among them
     ranks: [[0.04, 'Ant egg'], [0.1, 'Gold scarab'], [0.2, 'Queen ant'], [0.4, 'Teddy bear'], [0.7, 'Treasure chest'], [1.3, 'Sarcophagus'], [2.8, 'Sphinx'], [5, 'Giant mushroom'], [7.4, 'Volcano'], [9.3, 'Heart of the Earth']],
@@ -57,6 +59,8 @@ const LEVELS = {
     title: () => 2,
     moods: (n) => pick(LIGHTS, n),
     stars: [1.5, 4.5, 8.6],
+    songs: [[0, 'dung-at-dawn'], [0.3, 'the-great-migration'], [0.8, 'is-that-rock-playing-music']],
+    park: ['behind-the-painted-sky', 'bug-gardens-forever'], // once the sky is open, and a minute later
     last: ['beetle_statue', 'The giant beetle!', 'The whole park!'],
     opened: 'The sky was painted!',
     ladder: [['termite', 0.018], ['marula', 0.034], ['dung_friend', 0.044], ['tin_mug', 0.088], ['ostrich_egg', 0.13], ['meerkat', 0.25], ['clay_pot', 0.38], ['monkey', 0.47], ['flamingo', 0.72], ['gazelle', 0.9], ['wildebeest', 1.3], ['sky_panel', 1.5], ['souvenir_stall', 2.1], ['jeep', 2.7], ['elephant', 3.4], ['carousel', 5.9], ['hot_air_balloon', 7.2], ['beetle_statue', 8.6]],

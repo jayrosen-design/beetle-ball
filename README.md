@@ -62,6 +62,8 @@ On a phone, one thumb does everything:
 <img src="docs/phone-sky.jpg" width="240" alt="Phone screen at the painted sky, which is falling over">
 </p>
 
+The music is 20 songs made for the game: each level has its own, and they change as the ball grows or goes deeper. [The soundtrack list](docs/soundtrack.md) says which song plays when.
+
 The videos and pictures were taken in the game while a computer player rolled. Shots without the size and clock use a closer camera than the player gets.
 
 ## Play
@@ -92,7 +94,8 @@ Open the address it prints. The game is the `game/` folder: plain files with no 
 - `game/js/catalog.js`: names, sizes and behaviour of the 567 kinds of thing (the farm uses 260, the underground 234, the Serengeti 234)
 - `game/js/items.js`, `ground.js`, `paint.js`, `sky.js`, `suns.js`: drawing (`paint.js` paints the farm's paths, soils and meadows, `suns.js` the light over golden suns)
 - `game/js/maps.js`, `air.js`, `mirror.js`, `lens.js`: the look: relief and roughness of surfaces, dust and sparks in the air, reflections in water, and what the lens adds (glow, sunbeams, motion blur, colour)
-- `game/js/input.js`, `ui.js`, `sound.js`: controls, screens, sound (all sound is made in code)
+- `game/js/input.js`, `ui.js`: controls, screens
+- `game/js/sound.js`, `music.js`: sound effects, made in code, and the player for the songs in `game/music/`
 - `game/data/`: packed models and pictures, made by the tools below
 - `tools/`: everything that makes or tests the game
 - `docs/`: the videos and pictures on this page
@@ -106,6 +109,7 @@ Open the address it prints. The game is the `game/` folder: plain files with no 
 - Sizes for the stars: `stars` in `game/js/levels.js`
 - Size of the ball that opens each lid underground: `open` in `SHAFTS`, in `game/js/deep.js`
 - Size of the ball that can take the painted sky, and of the one that can take the giant beetle: `OPENS` and `FINALE` in `game/js/safari.js`
+- Music: `songs` in `game/js/levels.js` says from which size or place each song plays, and `tune` in `game/js/main.js` how loud (0.24 in play, 0.34 in menus). To swap a song, save the new one under the same name in `game/music/`
 - Gates: a ball rolls up a ledge of about 0.38 times its own width, so a ledge of height h suits a sign of h / 0.38
 
 Adding `?level=farm&seed=5&mood=0` to the address always gives the same farm, in the same light (moods 0 to 3). `?level=deep&seed=5&at=4` starts underground in the temple; the glowing cave is `at=5` and the core `at=6`. `?level=safari&seed=5&at=1` starts in the park.
@@ -121,13 +125,14 @@ node tools/hold.mjs                    # holds one direction for 10 s from many 
 node tools/pens.mjs 4 2,4              # Serengeti 4: looks for pockets in the park that a ball of 2 or 4 m could not leave (add `in` for the savanna)
 node tools/thumb.mjs                   # real touches in a browser: a still thumb keeps the ball at full speed
 node tools/flow.mjs <folder>           # touch, keys, pause, results, collection; saves pictures
+node tools/songs.mjs                   # goes through the moments of a level in a browser and listens: is it the right song?
 node tools/play.mjs <folder> <name>    # plays in a browser and takes pictures
 node tools/perf.mjs 390x844 1 4        # the page's own work per frame, slowed down 4 times
 ```
 
-`LEVEL=deep` or `LEVEL=safari` in front of `check`, `climbs`, `bot`, `hold`, `flow` or `perf` tests the underground or the Serengeti instead of the farm (`play` takes `level=deep` or `level=safari` in its query). For `bot`, `AT=1` to `AT=6` starts further down in the underground. For `climbs`, `SLOTS=1` to `SLOTS=6` looks for spots in one place underground that would hold a ball. `places` and `thumb` only know the farm.
+`LEVEL=deep` or `LEVEL=safari` in front of `check`, `climbs`, `bot`, `hold`, `flow`, `songs` or `perf` tests the underground or the Serengeti instead of the farm (`play` takes `level=deep` or `level=safari` in its query). For `bot`, `AT=1` to `AT=6` starts further down in the underground. For `climbs`, `SLOTS=1` to `SLOTS=6` looks for spots in one place underground that would hold a ball. `places` and `thumb` only know the farm.
 
-`thumb`, `flow`, `play` and `perf` need Playwright with Chromium, installed globally (`export NODE_PATH=$(npm root -g)`).
+`thumb`, `flow`, `songs`, `play` and `perf` need Playwright with Chromium, installed globally (`export NODE_PATH=$(npm root -g)`).
 
 ## Changing the models
 

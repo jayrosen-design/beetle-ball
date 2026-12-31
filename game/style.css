@@ -66,6 +66,8 @@ button:focus-visible { outline: 4px solid var(--sky); outline-offset: 3px; }
 .round { width: 48px; height: 48px; border-radius: 50%; background: var(--cream); box-shadow: 0 0 0 4px var(--soil); display: grid; place-items: center; padding: 0; }
 .round svg { width: 26px; height: 26px; fill: none; stroke: var(--soil); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
 .pause { position: absolute; right: var(--edge-r); top: var(--top); }
+.mute { order: 1; } .mute svg { stroke-width: 2.6; }
+.mute[aria-pressed=true] .no, .mute[aria-pressed=false] .yes { display: none; }
 .dash { position: absolute; right: calc(var(--edge-r) + 6px); bottom: calc(var(--foot) + 10px); width: 76px; height: 76px; background: conic-gradient(var(--sun) var(--ready, 100%), #d8b878 0); }
 .dash svg { width: 40px; height: 40px; }
 .dash:active { transform: scale(.94); }
@@ -105,7 +107,7 @@ h1, h2 { font-family: Bagel, Nunito, sans-serif; font-weight: 400; line-height: 
 .levels button:active { transform: translateY(2px) scale(.98); }
 .row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; }
 @media (max-aspect-ratio: 1/1) {
-  .title .big { flex: 0 0 72%; }
+  .title .big { flex: 0 0 72%; } .mute { order: 0; }
   .levels { gap: 10px; }
   .levels button { flex-direction: column; justify-content: center; gap: 2px; padding: 6px 6px 10px; border-radius: 26px; font-size: 14px; text-align: center; }
 }

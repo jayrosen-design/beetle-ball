@@ -1,5 +1,6 @@
-// All sound is made on the spot: pops that climb a scale, animal voices, the rumble of the ball and a small tune.
-import { clamp, random } from './util.js';
+// Sounds made on the spot: pops that climb a scale, animal voices and the rumble of the ball. The songs come from music.js.
+import Music from './music.js';
+import { clamp } from './util.js';
 
 const SCALE = [0, 2, 4, 7, 9];
 const note = (n) => 440 * 2 ** ((n - 69) / 12);
@@ -41,7 +42,7 @@ export default class Sound {
 
   /** Browsers only allow sound after a tap or a key. */
   wake() {
-    if (this.ctx) { this.ctx.resume().catch(() => {}); return; }
+    if (this.ctx) { this.ctx.resume().catch(() => {}); this.music.wake(); return; }
     const Ctx = window.AudioContext ?? window.webkitAudioContext;
     if (!Ctx) return;
     try { this.ctx = new Ctx(); } catch { return; }
@@ -65,9 +66,7 @@ export default class Sound {
     this.rollGain.gain.value = 0;
     roll.connect(this.rollTone).connect(this.rollGain).connect(this.out);
     roll.start();
-    this.tuneGain = ctx.createGain();
-    this.tuneGain.gain.value = 0.34;
-    this.tuneGain.connect(this.out);
+    this.music = new Music(ctx, this.out);
     ctx.resume().catch(() => {});
   }
 
@@ -181,44 +180,12 @@ export default class Sound {
     this.rollTone.frequency.setTargetAtTime(clamp(520 / (1 + size * 1.4), 90, 520) * (0.7 + speed * 0.5), t, 0.1);
   }
 
-  // ---- the tune: a plucked melody over a bass and a shaker, new for every run ----
-
-  /** low: how many half tones lower than in the garden. */
-  play(seed, low = 0) {
-    this.stop();
+  /** The song to play now, how loud, and the songs that may come next. Nothing is fetched while the sound is off. */
+  song(name, loud, soon) {
     if (!this.ctx) return;
-    const R = random(seed * 13 + 5);
-    const key = 55 - low + Math.floor(R() * 5);
-    const chords = R.pick([[0, 9, 5, 7], [0, 5, 2, 7], [0, 4, 5, 7], [5, 7, 4, 9]]);
-    const minor = new Set([2, 4, 9]);
-    const phrase = Array.from({ length: 16 }, (_, i) => (R.chance(i % 4 === 0 ? 0.92 : 0.55) ? Math.floor(R() * 6) : null));
-    const answer = phrase.map((n, i) => (i > 10 && R.chance(0.7) ? Math.floor(R() * 6) : n));
-    this.tune = { step: 0, at: this.ctx.currentTime + 0.1, beat: 60 / R.range(104, 118) / 4 };
-    const pluck = (n, at, v) => { this.tone('triangle', note(n), note(n), at, 0.34, v, this.tuneGain); this.tone('sine', note(n + 12), note(n + 12), at, 0.16, v * 0.5, this.tuneGain); };
-    this.tune.timer = setInterval(() => {
-      const { ctx, tune } = this;
-      if (!tune || ctx.state !== 'running') return;
-      if (tune.at < ctx.currentTime - 0.3) tune.at = ctx.currentTime + 0.05;
-      while (tune.at < ctx.currentTime + 0.22) {
-        const s = tune.step;
-        const bar = Math.floor(s / 16);
-        const i = s % 16;
-        const root = chords[bar % 4];
-        const third = minor.has(root) ? 3 : 4;
-        const tones = [0, third, 7, 12, 12 + third, 19];
-        const at = tune.at + (i % 2 ? tune.beat * 0.16 : 0);
-        if (i === 0 || i === 10) this.tone('triangle', note(key + root - 24), note(key + root - 24), at, 0.42, 0.3, this.tuneGain);
-        if (i === 6) this.tone('triangle', note(key + root - 17), note(key + root - 17), at, 0.24, 0.22, this.tuneGain);
-        if (i % 8 === 4) [0, third, 7].forEach((n) => this.tone('sine', note(key + root + n), note(key + root + n), at, 0.2, 0.09, this.tuneGain));
-        const n = (bar % 4 < 2 ? phrase : answer)[i];
-        if (n !== null && bar % 8 !== 7) pluck(key + root + tones[n] + (bar % 8 > 3 ? 12 : 0), at, 0.15);
-        tune.step += 1;
-        tune.at += tune.beat;
-      }
-    }, 60);
+    this.music.to(this.on ? name : null, loud);
+    if (this.on) soon.forEach((s) => this.music.fetch(s));
   }
 
-  stop() { if (this.tune) { clearInterval(this.tune.timer); this.tune = null; } }
-
-  sleep(quiet) { if (this.ctx) (quiet ? this.ctx.suspend() : this.ctx.resume()).catch(() => {}); }
+  sleep(quiet) { if (this.ctx) { (quiet ? this.ctx.suspend() : this.ctx.resume()).catch(() => {}); this.music.sleep(quiet); } }
 }
