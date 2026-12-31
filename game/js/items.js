@@ -1,6 +1,7 @@
 // The item catalogue: loads the packed models and draws any number of each with one call per kind.
 import * as THREE from 'three';
 import { MeshoptDecoder } from '../vendor/addons/libs/meshopt_decoder.module.js';
+import { THROUGH, TILT, relief } from './maps.js';
 
 const ANIM_WIDTH = 2048;
 const WIDE = 24;
@@ -67,7 +68,7 @@ const VERTEX_HEAD = /* glsl */`
 attribute vec4 aN4;
 attribute vec4 aPaint;
 attribute vec2 aUv;
-attribute vec4 aA; // animated: first texel, points, reach of the movement, phase; planted: 0, -sway, 0, phase
+attribute vec4 aA; // animated: first texel, points, reach of the movement, phase; planted: 0, -sway, how much light comes through, phase
 attribute vec4 aB; // tint, glow
 uniform sampler2D uAnim;
 uniform vec4 uLamp; // light the ball carries underground: colour and reach
@@ -75,6 +76,8 @@ uniform vec4 uBall;
 varying vec4 vPaint;
 varying vec3 vMore; // metal (below 0: its own light), glow, height
 varying vec2 vAt;
+varying vec3 vSkin; // place on the model, for the noise
+varying float vSoft; // how much light comes through
 vec3 animAt(int k) {
   return (texelFetch(uAnim, ivec2(k % ${ANIM_WIDTH}, k / ${ANIM_WIDTH}), 0).xyz * 255.0 - 128.0) / 127.0;
 }
@@ -100,9 +103,15 @@ uniform sampler2D uAtlas;
 varying vec4 vPaint;
 varying vec3 vMore;
 varying vec2 vAt;
-`;
+varying vec3 vSkin;
+varying float vSoft;
+uniform sampler2D uRelief;
+uniform sampler2D uNoise;
+uniform float uGrain; // 0: leave the finer surface out
+uniform float uWidth; // of the ball
+${TILT}`;
 
-function look(material, shared, { leaf = false, bump = true } = {}) {
+function look(material, shared, leaf) {
   const m = material;
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, shared);
@@ -113,6 +122,8 @@ function look(material, shared, { leaf = false, bump = true } = {}) {
         vPaint = vec4(aPaint.rgb * aPaint.rgb * aB.rgb, aPaint.a);
         vMore = vec3(aN4.w, aB.w, position.y);
         vAt = aUv;
+        vSoft = aA.y > 0.5 ? 0.35 : aA.z;
+        vSkin = position;
         if (uLamp.w > 0.0 && aN4.w < 0.0) vPaint.rgb *= 1.0 + 0.55 * aN4.w; // underground what shines by itself keeps its colour
         else if (uLamp.w > 0.0) {
           float away = length((modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz - uBall.xyz) / uBall.w;
@@ -129,33 +140,36 @@ function look(material, shared, { leaf = false, bump = true } = {}) {
         ${leaf ? `
         vec2 px = fwidth(vAt) * vec2(textureSize(uAtlas, 0));
         tex.a *= 1.0 + clamp(log2(max(px.x, px.y)), 0.0, 4.0) * 0.3;` : 'tex.a = 1.0;'}
-        diffuseColor *= vec4(tex.rgb * vPaint.rgb, tex.a);`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPaint.a;')
+        vec4 felt = texture2D(uRelief, vAt); // lean, roughness, how open
+        diffuseColor *= vec4(tex.rgb * vPaint.rgb, tex.a);
+        vec4 fine = vec4(0.5);
+        ${leaf ? '' : `vec2 skin = vec2(0.0);
+        if (uGrain > 0.0) { // wear and tear, so that nothing is quite even
+          vec3 side = abs(cross(dFdx(vSkin), dFdy(vSkin)));
+          skin = side.y > max(side.x, side.z) ? vSkin.xz : side.x > side.z ? vSkin.zy : vSkin.xy;
+          fine = texture2D(uNoise, skin * 0.83 + floor(vPaint.rg * 5.0) * 0.17);
+          diffuseColor.rgb *= 1.0 + (fine.r - 0.5) * 0.2 * uGrain;
+        }`}`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(vPaint.a + (felt.b - 0.5) * 0.7 * (1.1 - vPaint.a) + (fine.g - 0.5) * 0.24 + (fine.r - 0.5) * 0.16, 0.05, 1.0);')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = max(vMore.x, 0.0);')
       .replace('#include <normal_fragment_maps>', /* glsl */`
-        ${leaf ? 'normal = normalize(vNormal);' : ''}
-        ${bump && !leaf ? /* glsl */`
+        ${leaf ? 'normal = normalize(vNormal);' : /* glsl */`
         {
-          float l = dot(tex.rgb, vec3(0.33));
-          vec3 sx = dFdx(-vViewPosition);
-          vec3 sy = dFdy(-vViewPosition);
-          vec3 r1 = cross(sy, normal);
-          vec3 r2 = cross(normal, sx);
-          float det = dot(sx, r1);
-          float k = 0.02 * length(vViewPosition) * 0.16;
-          vec3 g = sign(det) * (dFdx(l) * r1 + dFdy(l) * r2);
-          normal = normalize(abs(det) * normal - g * k);
-        }` : ''}`)
+          float near = smoothstep(40.0, 6.0, length(vViewPosition) / uWidth);
+          normal = tilt(normal, -vViewPosition, vAt, (felt.rg * 2.0 - 1.0) * near * 1.1);
+          if (uGrain > 0.0) normal = tilt(normal, -vViewPosition, skin, (fine.ba - 0.5) * 0.30 * uGrain * near * vPaint.a);
+        }`}`)
       .replace('#include <emissivemap_fragment>', /* glsl */`
         {
           float rim = 1.0 - abs(dot(normal, normalize(vViewPosition)));
           totalEmissiveRadiance += max(vMore.y, 0.0) * (vec3(1.0, 0.86, 0.45) * rim * rim * 1.1 + diffuseColor.rgb * 0.16);
           vec3 own = vPaint.rgb * tex.rgb;
           totalEmissiveRadiance += max(-vMore.x, 0.0) * own * mix(1.5, 2.2, smoothstep(0.75, 0.3, dot(own, vec3(0.33)))); // pale spots glow less, or they turn white
-          ${leaf ? 'totalEmissiveRadiance += diffuseColor.rgb * 0.10;' : ''}
-        }`);
+        }`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${THROUGH}`)
+      .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= felt.a; reflectedLight.indirectSpecular *= felt.a; reflectedLight.directDiffuse *= mix(0.78, 1.0, felt.a);');
   };
-  m.customProgramCacheKey = () => `items-${leaf}-${bump}`;
+  m.customProgramCacheKey = () => `items-${leaf}`;
   return m;
 }
 
@@ -243,17 +257,17 @@ class Batch {
 }
 
 export default class Items {
-  static async load(progress = () => {}, { bump = true } = {}) {
+  static async load(progress = () => {}) {
     const [list, glb, atlas] = await Promise.all([
       fetch('data/items.json').then((r) => r.json()),
       fetchModel('data/items.glb.txt', 5.7e6, (n) => progress('items', n)),
       fetchBytes('data/atlas.webp', 1.2e6, (n) => progress('atlas', n)),
     ]);
     const bitmap = await createImageBitmap(new Blob([atlas], { type: 'image/webp' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-    return new Items(list, await unpack(glb), bitmap, bump);
+    return new Items(list, await unpack(glb), bitmap);
   }
 
-  constructor(list, data, bitmap, bump) {
+  constructor(list, data, bitmap) {
     this.list = list;
     this.byId = Object.fromEntries(list.map((e, i) => [e.id, i]));
     this.group = new THREE.Group();
@@ -264,6 +278,15 @@ export default class Items {
     atlas.anisotropy = 4;
     atlas.needsUpdate = true;
     this.atlas = atlas;
+
+    // the colour each kind leaves in the air when it breaks loose
+    list.forEach((e) => {
+      const sum = [0, 0, 0];
+      const step = Math.max(1, Math.floor(e.v[1] / 40));
+      let n = 0;
+      for (let i = e.v[0]; i < e.v[0] + e.v[1]; i += step) { for (let c = 0; c < 3; c += 1) sum[c] += (data.col[i * 4 + c] / 255) ** 2; n += 1; }
+      e.tone = sum.map((v) => (v / n) * 0.8); // eslint-disable-line no-param-reassign
+    });
 
     const points = data.anim.length / 4;
     const texels = new Uint8Array(ANIM_WIDTH * Math.ceil(points / ANIM_WIDTH) * 4);
@@ -283,21 +306,32 @@ export default class Items {
       },
       index: new THREE.BufferAttribute(index, 1),
     };
-    this.uniforms = { uAtlas: { value: atlas }, uAnim: { value: anim }, uLamp: { value: new THREE.Vector4() }, uBall: { value: new THREE.Vector4() } };
-    this.solid = look(new THREE.MeshStandardMaterial(), this.uniforms, { bump });
-    this.leaf = look(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, alphaTest: 0.4 }), this.uniforms, { leaf: true, bump: false });
+    this.uniforms = { uAtlas: { value: atlas }, uAnim: { value: anim }, uLamp: { value: new THREE.Vector4() }, uBall: { value: new THREE.Vector4() }, uRelief: { value: null }, uNoise: { value: null }, uGrain: { value: 1 }, uWidth: { value: 1 } };
+    this.solid = look(new THREE.MeshStandardMaterial(), this.uniforms, false);
+    this.leaf = look(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, alphaTest: 0.4 }), this.uniforms, true);
     this.solidDepth = depthLook(this.uniforms, false);
     this.leafDepth = depthLook(this.uniforms, true);
     this.batches = list.map(() => [null, null]);
     this.used = [];
   }
 
-  /** Keeps small copies of the atlas from mixing neighbouring pictures. */
-  prepare(renderer) {
-    renderer.initTexture(this.atlas);
+  /** Works out the relief of the atlas, and keeps small copies of both from mixing neighbouring pictures. share: size of the relief against the atlas. */
+  prepare(renderer, noise, share) {
     const gl = renderer.getContext();
-    gl.bindTexture(gl.TEXTURE_2D, renderer.properties.get(this.atlas).__webglTexture); // eslint-disable-line no-underscore-dangle
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 4);
+    const least = (texture, level) => {
+      renderer.initTexture(texture);
+      gl.bindTexture(gl.TEXTURE_2D, renderer.properties.get(texture).__webglTexture); // eslint-disable-line no-underscore-dangle
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, level);
+      renderer.state.reset();
+    };
+    least(this.atlas, 4);
+    const { width, height } = this.atlas.image;
+    const { uRelief, uNoise } = this.uniforms;
+    uRelief.value = relief(renderer, this.atlas, width * share, height * share, { strong: 1.5, wrap: THREE.ClampToEdgeWrapping, most: 4 });
+    uNoise.value = noise;
+    const target = renderer.properties.get(uRelief.value).__webglTexture; // eslint-disable-line no-underscore-dangle
+    gl.bindTexture(gl.TEXTURE_2D, target);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 4 + Math.log2(share));
     renderer.state.reset();
   }
 

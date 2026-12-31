@@ -328,7 +328,7 @@ export default class Ball {
         M.compose(W.set(this.x, this.y, this.z), this.turn, S.setScalar(1)).multiply(N);
         const [r, g, b] = (t.tint ?? WHITE).map((v, c) => v * this.lit[c]);
         const near = t.r > this.size * 0.045 ? 0 : 1;
-        if (k.anim) { t.phase += dt * (t.age < 6 ? 1.6 : 0.5) / k.anim.beat; items.batch(t.kind, near).add(M.elements, 0, k.anim.at - k.v[0], k.v[1], k.anim.amp / k.reach, t.phase, r, g, b, t.age < 0.3 ? 1 - t.age / 0.3 : 0, true); } else items.batch(t.kind, near).add(M.elements, 0, 0, 0, 0, 0, r, g, b, t.age < 0.3 ? 1 - t.age / 0.3 : 0, true);
+        if (k.anim) { t.phase += dt * (t.age < 6 ? 1.6 : 0.5) / k.anim.beat; items.batch(t.kind, near).add(M.elements, 0, k.anim.at - k.v[0], k.v[1], k.anim.amp / k.reach, t.phase, r, g, b, t.age < 0.3 ? 1 - t.age / 0.3 : 0, true); } else items.batch(t.kind, near).add(M.elements, 0, 0, 0, k.soft, 0, r, g, b, t.age < 0.3 ? 1 - t.age / 0.3 : 0, true);
       }
     }
   }

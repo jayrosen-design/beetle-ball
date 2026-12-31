@@ -1,7 +1,9 @@
 // The land as you see it: grass, soil and gravel that stay sharp at every ball size, living grass, and the pond.
 import * as THREE from 'three';
 import { HALF, POND } from './land.js';
+import { MIRROR, SURFACE } from './mirror.js';
 import paint from './paint.js';
+import { THROUGH, relief } from './maps.js';
 import { clamp } from './util.js';
 
 const GARDEN = 40; // metres across: this part is painted finer
@@ -29,6 +31,24 @@ vec3 zoomed(sampler2D t, vec2 at, vec2 dx, vec2 dy, float size) {
   vec3 c = f < 1.0 ? loose(t, uv, dx * s, dy * s, spot) : vec3(0.0);
   return f > 0.0 ? mix(c, loose(t, uv * 0.5, dx * s * 0.5, dy * s * 0.5, cloud(uv * 0.19 + 5.0) * 9.0), f) : c;
 }
+/** The relief that goes with a picture, at the same spots: lean, roughness, how open. */
+vec4 pressed(sampler2D t, vec2 uv, vec2 dx, vec2 dy, float spot) {
+  float i = floor(spot), f = smoothstep(0.3, 0.7, spot - i);
+  return mix(textureGrad(t, uv + sin(vec2(3.0, 7.0) * i) * 3.0, dx, dy), textureGrad(t, uv + sin(vec2(3.0, 7.0) * (i + 1.0)) * 3.0, dx, dy), f);
+}
+vec4 felt(sampler2D t, vec2 at, vec2 dx, vec2 dy, float size) {
+  float k = floor(uTile), f = smoothstep(0.25, 0.75, uTile - k);
+  float s = 1.0 / (size * exp2(k));
+  vec2 uv = at * s;
+  vec4 c = f < 1.0 ? pressed(t, uv, dx * s, dy * s, cloud(uv * 0.37) * 9.0) : vec4(0.0);
+  return f > 0.0 ? mix(c, pressed(t, uv * 0.5, dx * s * 0.5, dy * s * 0.5, cloud(uv * 0.19 + 5.0) * 9.0), f) : c;
+}
+/** Fine grain that never repeats to the eye: the shared noise at three sizes. x: tone, y: roughness, zw: lean */
+vec4 grain(vec2 at) {
+  float s = exp2(-floor(uTile));
+  vec4 a = texture2D(uNoise, at * s * 0.61), b = texture2D(uNoise, at.yx * s * 0.137 + 0.31), c = texture2D(uNoise, at * s * 4.3 + 0.7);
+  return vec4(a.r * 0.4 + b.r * 0.6, mix(a.g, c.r, 0.5), (a.ba - 0.5) + (c.ba - 0.5) * 0.8);
+}
 `;
 
 const COMMON = /* glsl */`
@@ -55,6 +75,13 @@ vec3 meadow(vec2 p, vec3 lay, vec3 tint) {
 }
 `;
 
+/** Turns a lean along the ground (or a wall) into the light's terms, and lets the light from all around in only where a spot is open. */
+export const LEAN = /* glsl */`{
+  normal = normalize(normal - (viewMatrix * vec4(lean, 0.0)).xyz * leanFar);
+}`;
+export const OPEN = /* glsl */`
+  reflectedLight.indirectDiffuse *= open; reflectedLight.indirectSpecular *= open; reflectedLight.directDiffuse *= mix(0.72, 1.0, open);`;
+
 export function picture(url, loader = new THREE.TextureLoader()) {
   return loader.loadAsync(url).then((map) => {
     const t = map;
@@ -76,12 +103,22 @@ export default class Ground {
   constructor(grass, soil, gravel) {
     this.soil = soil;
     this.group = new THREE.Group();
+    this.pools = []; // still waters: height, and a ball around each
     this.shared = {
+      uGrassR: { value: null }, uSoilR: { value: null }, uGravelR: { value: null }, uNoise: { value: null },
       uLay: { value: null }, uLayFine: { value: null }, uTint: { value: null }, uTintFine: { value: null }, uGrass: { value: grass }, uSoil: { value: soil }, uGravel: { value: gravel }, uBall: { value: new THREE.Vector4() }, uTime: { value: 0 }, uOct: { value: 0 }, uTile: { value: 0 }, uWet: { value: 0 }, uLand: { value: null }, uGrid: { value: null }, uFrom: { value: null }, uLevel: { value: POND.level }, uMid: { value: new THREE.Vector2() },
     };
     this.look = this.surfaceLook();
     this.wet = this.waterLook();
     this.shapes = {}; // the land and the water for each side, made once
+  }
+
+  /** Works out the relief of the pictures; needs the graphics chip. */
+  prepare(renderer, noise, mirror) {
+    const u = this.shared;
+    [['uGrass', 1.0], ['uSoil', 1.5], ['uGravel', 1.35]].forEach(([k, strong]) => { u[`${k}R`].value = relief(renderer, u[k].value, 512, 512, { strong }); });
+    u.uNoise.value = noise;
+    Object.assign(u, mirror.uniforms);
   }
 
   // ---- the surface ----
@@ -90,6 +127,7 @@ export default class Ground {
   build(land, side, things, seed, blades) {
     this.shapes[side] ??= this.shape(land);
     const { squares, map, water } = this.shapes[side];
+    this.pools = [{ level: POND.level, ball: water.geometry.boundingSphere.clone().translate(water.position), water }];
     const u = this.shared;
     [['uLay', 'uTint', HALF * 2], ['uLayFine', 'uTintFine', GARDEN]].forEach(([a, b, span]) => {
       paint(span, 1024, side, things, seed).forEach((canvas, i) => {
@@ -176,6 +214,7 @@ export default class Ground {
     w.setAttribute('normal', new THREE.Float32BufferAttribute(pool.at.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
     w.setAttribute('aDeep', new THREE.Float32BufferAttribute(pool.deep, 1));
     w.setIndex(pool.index);
+    w.computeBoundingSphere();
     const water = new THREE.Mesh(w, this.wet);
     water.position.y = POND.level;
     water.receiveShadow = true;
@@ -189,7 +228,7 @@ export default class Ground {
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAt; varying vec3 vUp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position; vUp = normal;');
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>\n${HASH}${COMMON}
-          uniform sampler2D uSoil; uniform sampler2D uGravel; uniform float uTile; uniform float uWet; uniform float uLevel;
+          uniform sampler2D uSoil; uniform sampler2D uGravel; uniform sampler2D uGrassR; uniform sampler2D uSoilR; uniform sampler2D uGravelR; uniform sampler2D uNoise; uniform float uTile; uniform float uWet; uniform float uLevel;
           varying vec3 vAt; varying vec3 vUp;
 ${LOOSE}`)
         .replace('#include <map_fragment>', /* glsl */`
@@ -201,7 +240,8 @@ ${LOOSE}`)
           bank *= smoothstep(uLevel - 0.1, uLevel + 0.1, vAt.y);
           vec3 grass = zoomed(uGrass, vAt.xz, dx.xz, dy.xz, 0.3);
           float lumT = dot(grass, vec3(0.3, 0.6, 0.1));
-          vec3 g = meadow(vAt.xz, lay, tint);
+          vec4 fine = grain(vAt.xz);
+          vec3 g = meadow(vAt.xz, lay, tint) * (0.84 + 0.32 * fine.x);
           grass = g * (0.35 + lumT * 5.2) * mix(vec3(1.0), grass / max(lumT, 0.01), 0.25);
           float kS = 0.0, kG = 0.0, lumS = 0.12;
           vec3 c = grass;
@@ -210,7 +250,7 @@ ${LOOSE}`)
             vec3 soil = zoomed(uSoil, vAt.xz, dx.xz, dy.xz, 0.3);
             lumS = dot(soil, vec3(0.6));
             kS = smoothstep(0.32, 0.62, lay.g + (lumS - 0.12) * 0.7 + (cloud(vAt.xz * 1.7) - 0.5) * 0.3);
-            c = mix(c, soil * mix(0.8, 1.25, cloud(vAt.xz * 0.6 + 20.0)) * warm, kS);
+            c = mix(c, soil * mix(0.72, 1.3, cloud(vAt.xz * 0.6 + 20.0) * 0.6 + fine.x * 0.4) * warm, kS);
           }
           if (lay.r > 0.03) {
             vec3 gravel = zoomed(uGravel, vAt.xz, dx.xz, dy.xz, 0.24);
@@ -229,6 +269,26 @@ ${LOOSE}`)
             c = mix(c, rock * warm, bank);
             kG = max(kG, bank);
           }
+          // the relief of whatever covers this spot most
+          vec3 lean = vec3(0.0);
+          float open = 1.0, rough = 0.5;
+          float far = length(vViewPosition) / uBall.w;
+          float leanFar = smoothstep(90.0, 14.0, far); // from afar it would only flicker
+          if (leanFar > 0.0) {
+            if (bank > 0.5) {
+              bool east = abs(up.x) > abs(up.z);
+              vec4 r = east ? felt(uGravelR, vAt.zy, dx.zy, dy.zy, 0.42) : felt(uGravelR, vAt.xy, dx.xy, dy.xy, 0.42);
+              vec2 e = (r.xy * 2.0 - 1.0 + fine.zw * 0.4) * 1.5;
+              lean = east ? vec3(0.0, e.y, e.x) : vec3(e.x, e.y, 0.0);
+              open = r.a; rough = r.b;
+            } else {
+              vec4 r = kG > 0.5 ? felt(uGravelR, vAt.xz, dx.xz, dy.xz, 0.24) : kS > 0.5 ? felt(uSoilR, vAt.xz, dx.xz, dy.xz, 0.3) : felt(uGrassR, vAt.xz, dx.xz, dy.xz, 0.3);
+              vec2 e = (r.xy * 2.0 - 1.0) * (kG > 0.5 ? 1.25 : kS > 0.5 ? 1.35 : 0.75) + fine.zw * 0.55;
+              lean = vec3(e.x, 0.0, e.y);
+              open = r.a; rough = r.b;
+            }
+            open = mix(1.0, open, leanFar);
+          }
           float under = smoothstep(uLevel + 0.12, uLevel - 0.02, vAt.y);
           c *= 1.0 - 0.5 * under;
           c *= 1.0 - uWet * mix(0.12, 0.45, max(kS, kG));
@@ -236,16 +296,15 @@ ${LOOSE}`)
           float near = 1.0 - smoothstep(0.1, 1.5, length(off.xz) / uBall.w);
           c *= 1.0 - 0.6 * near * near * smoothstep(2.4, 0.9, -off.y / uBall.w);
           diffuseColor.rgb *= c;`)
-        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(1.0, 0.42, max(uWet * max(kS, kG) * (1.0 - lumS), under * 0.7));')
-        .replace('#include <normal_fragment_maps>', /* glsl */`{
-          float l = dot(c, vec3(0.33));
-          vec3 sx = dFdx(-vViewPosition); vec3 sy = dFdy(-vViewPosition);
-          vec3 r1 = cross(sy, normal); vec3 r2 = cross(normal, sx);
-          float det = dot(sx, r1);
-          float dist = length(vViewPosition);
-          float k = 0.006 * dist * mix(1.0, 1.7, max(kS, kG)) * smoothstep(70.0, 12.0, dist / uBall.w); // from afar it would only flicker
-          normal = normalize(abs(det) * normal - sign(det) * (dFdx(l) * r1 + dFdy(l) * r2) * k);
-        }`);
+        .replace('#include <roughnessmap_fragment>', `float bare = max(kS, kG);
+          float puddle = uWet * bare * smoothstep(0.52, 0.72, fine.x * 0.6 + (1.0 - open) * 0.5 + lay.g * 0.1); // rain stays in the hollows
+          float damp1 = max(uWet * bare * (1.0 - lumS), under * 0.7);
+          float roughnessFactor = clamp(mix(mix(0.86, 0.94, bare) + (rough - 0.5) * 0.5 + (fine.y - 0.5) * 0.16, 0.42, damp1), 0.3, 1.0);
+          roughnessFactor = mix(roughnessFactor, 0.09, puddle);
+          diffuseColor.rgb *= 1.0 - 0.45 * puddle;
+          lean *= 1.0 - puddle * 0.95;`)
+        .replace('#include <normal_fragment_maps>', LEAN)
+        .replace('#include <aomap_fragment>', OPEN);
     };
     return m;
   }
@@ -276,7 +335,7 @@ ${LOOSE}`)
         .replace('#include <common>', `#include <common>\n${HASH}${COMMON}
           attribute float aBlade; attribute vec3 aCell;
           uniform vec2 uMid; uniform highp sampler2D uLand; uniform vec4 uGrid[${grids}]; uniform vec2 uFrom[${grids}]; uniform float uOct; uniform float uLevel;
-          varying vec3 vTone;
+          varying vec3 vTone; varying float vSoft; varying float vTip;
           vec2 stored(int at) { return texelFetch(uLand, ivec2(at & 255, at >> 8), 0).rg; }
           /** Height of the land, and how level it is. */
           vec2 landAt(vec2 p) {
@@ -329,11 +388,15 @@ ${LOOSE}`)
           transformed.xz += dir * position.x * wide + (dir * (aBlade - 1.5) * 0.12 * unit * 0.4) + lean * high * t * t;
           transformed.y += high * t * (1.0 - 0.25 * dot(lean, lean) * t);
           vec3 tone = meadow(root, lay, tint);
-          vTone = tone * mix(0.6, 1.9, t) * (0.75 + 0.5 * rnd.y);
+          vTone = tone * mix(0.8, 2.3, t) * (0.75 + 0.5 * rnd.y);
+          vSoft = 0.9 * t; vTip = t;
           vTone = mix(vTone, vTone * vec3(1.42, 1.12, 0.7), clamp(lay.b * 0.7 + (rnd3 - 0.6) * 0.5, 0.0, 1.0));`);
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vTone;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vTone; varying float vSoft; varying float vTip;')
         .replace('#include <map_fragment>', 'diffuseColor.rgb = vTone;')
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.95, 0.5, vTip);')
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${THROUGH}`)
+        .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= mix(0.45, 1.0, vTip); reflectedLight.indirectSpecular *= vTip;')
         .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
     };
     const mesh = new THREE.Mesh(g, m);
@@ -345,26 +408,31 @@ ${LOOSE}`)
   // ---- water ----
 
   waterLook() {
-    const m = new THREE.MeshStandardMaterial({ color: '#2f7f84', roughness: 0.06, metalness: 0.0, transparent: true, envMapIntensity: 1.6 });
+    const m = new THREE.MeshStandardMaterial({ color: '#2f7f84', roughness: 0.06, metalness: 0.0, transparent: true, envMapIntensity: 1.2 });
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.shared);
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aDeep; varying float vDeep; varying vec2 vAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position.xz; vDeep = aDeep;');
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aDeep; varying float vDeep; varying vec2 vAt; varying vec3 vWorld;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position.xz; vDeep = aDeep; vWorld = (modelMatrix * vec4(position, 1.0)).xyz;');
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>\n${HASH}
-          uniform vec4 uBall; uniform float uTime; varying float vDeep; varying vec2 vAt;
+          uniform vec4 uBall; uniform float uTime; varying float vDeep; varying vec2 vAt; varying vec3 vWorld; uniform sampler2D uNoise;
+          ${MIRROR}
           vec2 ripple(vec2 p, float t) { return vec2(cos(p.x * 3.1 + p.y * 1.7 + t) + 0.7 * cos(p.x * 5.3 - p.y * 4.1 - t * 1.4) + 0.5 * cos(p.x * 11.0 + p.y * 9.0 + t * 2.1), sin(p.y * 3.7 - p.x * 1.3 + t * 1.1) + 0.7 * sin(p.y * 6.1 + p.x * 3.3 + t * 1.6) + 0.5 * sin(p.y * 12.0 - p.x * 8.0 - t * 1.9)); }`)
         .replace('#include <map_fragment>', /* glsl */`
+          vec2 lean = vec2(0.0);
           float foam = smoothstep(0.07, 0.0, vDeep + (cloud(vAt * 6.0 + uTime * 0.2) - 0.5) * 0.08);
           diffuseColor.rgb = mix(mix(vec3(0.10, 0.32, 0.26), vec3(0.018, 0.12, 0.15), smoothstep(0.0, 0.7, vDeep)), vec3(0.75, 0.85, 0.82), foam * 0.7);`)
         .replace('#include <normal_fragment_maps>', /* glsl */`{
-          vec2 r = ripple(vAt * 1.1, uTime * 1.2) * 0.035;
+          vec2 fine = (texture2D(uNoise, vAt * 0.23 + uTime * 0.013).ba + texture2D(uNoise, vAt.yx * 0.31 - uTime * 0.017).ba - 1.0) * 0.16;
+          vec2 r = ripple(vAt * 1.1, uTime * 1.2) * 0.022 + fine;
           vec2 off = vAt - uBall.xz;
           float d = length(off);
           r += off / max(d, 0.001) * sin(d * 9.0 / max(uBall.w, 0.3) - uTime * 9.0) * 0.12 * smoothstep(5.0, 1.0, d / uBall.w) * step(uBall.y, uBall.w * 1.2);
           normal = normalize((viewMatrix * vec4(normalize(vec3(r.x, 1.0, r.y)), 0.0)).xyz);
+          lean = r;
         }`)
         .replace('#include <opaque_fragment>', `float edge = 1.0 - abs(dot(normal, normalize(vViewPosition)));
-          diffuseColor.a = mix(0.5, 0.96, smoothstep(0.1, 0.9, edge)) * smoothstep(-0.02, 0.16, vDeep) + foam * 0.35;\n#include <opaque_fragment>`);
+          diffuseColor.a = mix(0.5, 0.96, smoothstep(0.1, 0.9, edge)) * smoothstep(-0.02, 0.16, vDeep) + foam * 0.35;
+          ${SURFACE}\n#include <opaque_fragment>`);
     };
     return m;
   }

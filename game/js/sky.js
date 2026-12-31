@@ -2,6 +2,15 @@
 import * as THREE from 'three';
 import { clamp, lerp, random } from './util.js';
 
+/** How the picture is developed in each kind of light. lift, gamma, gain: colour of the shadows, the middle and the lights. tone: colourfulness, contrast. shine: glow around bright things. beams: light in the air. */
+export const GRADES = {
+  morning: { lift: [0.004, 0.012, 0.036], gamma: [1.02, 1.0, 0.98], gain: [1.03, 1.0, 0.95], tone: [1.08, 0.24], shine: 0.55, beams: 0.75 },
+  noon: { lift: [0, 0.006, 0.022], gamma: [1.0, 1.01, 1.0], gain: [1.02, 1.01, 0.98], tone: [1.12, 0.26], shine: 0.45, beams: 0.5 },
+  golden: { lift: [0.010, 0.006, 0.044], gamma: [1.0, 1.0, 1.0], gain: [1.03, 1.0, 0.98], tone: [1.05, 0.30], shine: 0.6, beams: 0.5 },
+  afterrain: { lift: [0.004, 0.014, 0.026], gamma: [0.99, 1.01, 1.02], gain: [0.99, 1.0, 1.01], tone: [1.0, 0.24], shine: 0.6, beams: 0.5 },
+  under: { lift: [0.008, 0.004, 0.020], gamma: [1.09, 1.07, 1.06], gain: [1.02, 1.0, 0.98], tone: [1.03, 0.22], shine: 0.75, beams: 0.35 },
+};
+
 function cloudNoise() {
   const n = 256;
   const R = random(77);
@@ -44,23 +53,35 @@ export default class Sky {
       fragmentShader: /* glsl */`
         uniform vec3 uTop, uMid, uLow, uSunColour, uGround, uFog, uSun; uniform sampler2D uCloud; uniform float uCover, uTime, uPlain;
         varying vec3 vDir;
+        float heap(vec2 p) { // how thick the clouds are at a spot: big heaps with curled edges
+          float n = texture2D(uCloud, p * 0.62 + uTime * 0.0007).r * 0.62 + texture2D(uCloud, p * 2.3 - uTime * 0.0011).r * 0.25;
+          float curl = abs(texture2D(uCloud, p * 6.1 + uTime * 0.003).r - 0.5) * 0.17 + abs(texture2D(uCloud, p * 14.7).r - 0.5) * 0.08;
+          return smoothstep(0.0, 0.17, n - curl - 0.70 + uCover * 0.56);
+        }
         void main() {
           vec3 d = normalize(vDir);
           float h = d.y;
           vec3 c = mix(uLow, uMid, smoothstep(0.0, 0.16, h));
           c = mix(c, uTop, smoothstep(0.1, 0.75, h));
           float s = max(dot(d, uSun), 0.0);
-          c += uSunColour * (pow(s, 7.0) * 0.22 + pow(s, 90.0) * 0.45);
+          float halo = pow(s, 6.0) * 0.26 + pow(s, 60.0) * 0.55 + pow(s, 700.0) * 2.6; // the air around the sun
+          c += uSunColour * halo;
           if (h > 0.01) {
-            vec2 p = d.xz / (h + 0.16) * 0.16;
-            float n = texture2D(uCloud, p + uTime * 0.0016).r * 0.62 + texture2D(uCloud, p * 2.7 - uTime * 0.0023).r * 0.38;
-            float k = smoothstep(1.0 - uCover, 1.22 - uCover, n + 0.12) * smoothstep(0.02, 0.2, h);
-            float lit = smoothstep(0.0, 0.35, texture2D(uCloud, p + uSun.xz * 0.035 + uTime * 0.0016).r - n + 0.22);
-            vec3 cloud = mix(mix(uMid, vec3(1.0), 0.72) * 1.04, mix(uTop, uLow, 0.6) * 0.86, lit * 0.55) + uSunColour * pow(s, 5.0) * 0.18;
-            c = mix(c, cloud, k * 0.92);
+            vec2 p = d.xz / (h + 0.22) * 0.30;
+            float wisp = texture2D(uCloud, p * vec2(0.55, 2.1) + vec2(0.3, uTime * 0.0006)).r * texture2D(uCloud, p * vec2(1.7, 5.2) + 0.6).r;
+            c = mix(c, mix(uMid, vec3(1.0), 0.75) * 1.05 + uSunColour * pow(s, 4.0) * 0.25, smoothstep(0.22, 0.52, wisp) * 0.42 * smoothstep(0.08, 0.4, h));
+            float k = heap(p);
+            if (k > 0.003) {
+              vec2 way = normalize(uSun.xz + vec2(1e-4)) * 0.022;
+              float shade = heap(p + way) * 0.9 + heap(p + way * 2.2) * 0.7 + heap(p + way * 4.4) * 0.5; // cloud between here and the sun
+              float light = exp(-shade * 1.15) * (1.0 - 0.45 * exp(-k * 3.5));
+              vec3 dark = mix(uTop, mix(uMid, uLow, 0.5), 0.62) * 0.80;
+              vec3 cloud = dark + mix(vec3(1.0), uSunColour, 0.55) * light * 1.15 + uSunColour * (pow(s, 5.0) * 0.35 + pow(s, 30.0) * 1.6) * (1.0 - k * 0.8);
+              c = mix(c, cloud, k * 0.94 * smoothstep(0.02, 0.18, h));
+            }
           }
-          c += uSunColour * smoothstep(0.9993, 0.9997, s) * 6.0 * (1.0 - uPlain);
-          c = mix(c, uFog, smoothstep(0.075, -0.01, h));
+          c += uSunColour * smoothstep(0.99935, 0.99965, s) * 26.0 * (1.0 - uPlain);
+          c = mix(c, uFog + uSunColour * pow(s, 8.0) * 0.22, smoothstep(0.085, -0.01, h));
           if (uPlain > 0.5) c = mix(c, uGround, smoothstep(0.02, -0.12, h));
           gl_FragColor = vec4(c, 1.0);
           #include <tonemapping_fragment>
@@ -75,7 +96,7 @@ export default class Sky {
     this.sun = new THREE.DirectionalLight('#fff', 3);
     this.sun.castShadow = shadowSize > 0;
     this.sun.shadow.mapSize.set(shadowSize, shadowSize);
-    this.sun.shadow.radius = 2.4;
+    this.sun.shadow.radius = 2.0;
     scene.add(this.sun, this.sun.target);
     this.dir = new THREE.Vector3();
     this.right = new THREE.Vector3();
@@ -84,6 +105,7 @@ export default class Sky {
 
   /** moods: one, or several for a way down: the first is the sky above, the others the air of the places below. */
   set(moods, side) {
+    this.grades = moods.map((m, i) => GRADES[m.id] ?? (i ? GRADES.under : GRADES.noon));
     this.targets?.forEach((t) => t.dispose());
     const u = this.look.uniforms;
     const room = new THREE.Scene();
@@ -131,6 +153,13 @@ export default class Sky {
       u.uSunColour.value.copy(this.sky[3]).multiplyScalar(1 - deep);
       u.uCover.value = this.cover * (1 - deep);
     }
+  }
+
+  /** The two ways of developing between which a depth lies, and how far it is from one to the other. */
+  graded(v = 0) {
+    const last = this.grades.length - 1;
+    const a = Math.min(last, Math.floor(v));
+    return [this.grades[a], this.grades[Math.min(last, a + 1)], v - a];
   }
 
   /** Keeps the sharp part of the shadows around the ball. */

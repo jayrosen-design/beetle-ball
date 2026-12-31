@@ -36,7 +36,7 @@ export default function descent(kinds, land, seed) {
     const s = SHAFTS[i];
     const k = kinds[byId[id]];
     const scale = (s.r * wide) / (Math.min(k.dims[0], k.dims[2]) / 2);
-    put(id, s.x, s.z, { scale, level: (i ? s.top : 0.05) + lip - k.dims[1] * scale, gate: s.open, ghost: true, exact: true, plug: true });
+    put(id, s.x, s.z, { scale, level: (i ? s.top : 0.05) + lip - k.dims[1] * scale, gate: s.open, ghost: true, exact: true, plug: true, tint: id === 'diamond' ? [0.45, 0.8, 1.2] : null });
     keep(s.x, s.z, s.r * 1.45);
     keep(s.x - s.way[0] * s.r * 1.6, s.z - s.way[1] * s.r * 1.6, s.r * 0.9);
     climb('the way down', s.open, s.r * 1.5, [[s.x - s.way[0] * s.r * 2.2, s.z - s.way[1] * s.r * 2.2], [s.x, s.z]]);

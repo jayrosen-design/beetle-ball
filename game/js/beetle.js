@@ -14,7 +14,18 @@ export default class Beetle {
 
   constructor({ scene, animations }) {
     this.model = scene;
-    this.model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } }); // eslint-disable-line no-param-reassign
+    this.model.traverse((mesh) => {
+      const o = mesh;
+      if (!o.isMesh) return;
+      o.castShadow = true;
+      o.receiveShadow = true;
+      o.frustumCulled = false;
+      // a shell like lacquer that changes colour with the angle
+      const shell = new THREE.MeshPhysicalMaterial();
+      THREE.MeshStandardMaterial.prototype.copy.call(shell, o.material);
+      Object.assign(shell, { defines: { STANDARD: '', PHYSICAL: '' }, clearcoat: 0.85, clearcoatRoughness: 0.16, iridescence: 0.75, iridescenceIOR: 1.7, iridescenceThicknessMinimum: 180, iridescenceThicknessMaximum: 420 });
+      o.material = shell;
+    });
     const box = new THREE.Box3().setFromObject(scene);
     this.length = box.max.z - box.min.z;
     this.holder = new THREE.Group();

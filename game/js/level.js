@@ -674,6 +674,6 @@ export function plan(kinds, land, seed) {
 export const MOODS = [
   { id: 'morning', name: 'Morning', sun: [-0.62, 0.5, 0.42], light: '#ffe2b8', power: 3.3, sky: ['#3f86cf', '#bfe0ee', '#ffe9c9'], fog: '#d3e6e8', ground: '#7d8c4c', ambient: 0.85, haze: 0.0052, clouds: 0.5 },
   { id: 'noon', name: 'Bright noon', sun: [0.36, 0.86, 0.36], light: '#fff6e2', power: 3.5, sky: ['#2476cf', '#8fcbf0', '#dcf1f7'], fog: '#c3e2ee', ground: '#7f9350', ambient: 0.95, haze: 0.0038, clouds: 0.42 },
-  { id: 'golden', name: 'Golden hour', sun: [0.74, 0.3, -0.3], light: '#ffbe78', power: 3.9, sky: ['#4a76b8', '#f3c69a', '#ffd9a0'], fog: '#f0cfa8', ground: '#8f8648', ambient: 0.75, haze: 0.0062, clouds: 0.55 },
-  { id: 'afterrain', name: 'After the rain', sun: [-0.4, 0.62, -0.5], light: '#fdf3df', power: 2.7, sky: ['#5b8fb8', '#b5d3de', '#e6eee6'], fog: '#c6d8d9', ground: '#5f8147', ambient: 1.05, haze: 0.0068, clouds: 0.75, wet: 0.35 },
+  { id: 'golden', name: 'Golden hour', sun: [0.74, 0.3, -0.3], light: '#ffc587', power: 4.1, sky: ['#3f6fb6', '#d9c3b4', '#ffcf94'], fog: '#e3c6ac', ground: '#8f8648', ambient: 0.85, haze: 0.0046, clouds: 0.5 },
+  { id: 'afterrain', name: 'After the rain', sun: [-0.4, 0.62, -0.5], light: '#fdf3df', power: 2.7, sky: ['#5b8fb8', '#b5d3de', '#e6eee6'], fog: '#c6d8d9', ground: '#5f8147', ambient: 1.05, haze: 0.0056, clouds: 0.62, wet: 0.35 },
 ];

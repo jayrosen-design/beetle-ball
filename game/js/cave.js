@@ -4,7 +4,11 @@ import * as THREE from 'three';
 import {
   LAVA, PLACES, SHAFTS, TOP, level,
 } from './deep.js';
-import { HASH, LOOSE } from './ground.js';
+import {
+  HASH, LEAN, LOOSE, OPEN,
+} from './ground.js';
+import { relief } from './maps.js';
+import { MIRROR, SURFACE } from './mirror.js';
 import { clamp, lerp, random } from './util.js';
 
 /**
@@ -21,9 +25,11 @@ export const DEPTHS = [
   { rock: ['#7d605a', '#524447'], floor: ['#84696a', '#5d4c4c'], dim: [1.3, 1.0, 0.88], vein: '#ff6a18', slab: 0, sun: [0.3, 1, 0.45], power: 2.3, light: '#ffd9b4', sky: ['#6e3a2c', '#b8603c', '#ffa860'], fog: '#6a2412', ground: '#b8603a', ambient: 1.2, haze: 0.0058 },
 ];
 
+/** What floats in the air of each of the seven places: see DRIFTS in air.js. */
+export const MOTES = [['#fff2c0', 0.01, 0.25, 44], ['#ffce8a', 0.004, 0.4, 44], ['#cfd6ff', 0.004, 0.35, 44], ['#ffdf9a', 0.004, 0.45, 44], ['#9affdc', 0.006, 0.6, 44], ['#7fd0ff', 0.014, 0.95, 70], ['#ff8a30', 0.03, 1.3, 60]].map(([colour, rise, strong, size]) => ({ colour, rise, strong, size }));
+
 const TILE = 512; // points across the light map of one place
 const ACROSS = 3;
-const DUST = 260;
 
 /** A thing's light, or null: [colour, how far it shines against its own size, strength]. */
 const lamp = (t) => t.k.shine ?? null;
@@ -36,6 +42,7 @@ export default class Cave {
     this.shared = {
       ...ground.shared,
       uRock: { value: rock },
+      uRockR: { value: null },
       uGlow: { value: null },
       uLamp: { value: new THREE.Vector4() }, // colour and reach of the light the ball carries
       uRockA: { value: DEPTHS.map((d) => linear(d.rock[0])) },
@@ -46,10 +53,15 @@ export default class Cave {
       uKind: { value: PLACES.map((p, i) => new THREE.Vector2(i ? Math.max(1.2, p.r / 6) : 1, DEPTHS[i].slab)) }, // how large its patterns are, paved or not
     };
     this.look = this.rockLook();
-    this.wet = this.pools();
-    this.dust = this.motes();
+    this.wet = this.poolLook();
     this.halos = this.shines();
     this.shapes = {};
+  }
+
+  /** Works out the relief of the rock, and takes over that of the ground. */
+  prepare(renderer, ground) {
+    Object.entries(ground.shared).forEach(([k, u]) => { this.shared[k] ??= u; });
+    this.shared.uRockR.value = relief(renderer, this.shared.uRock.value, 512, 512, { strong: 1.6 });
   }
 
   /** things: everything placed, with its light. */
@@ -59,17 +71,18 @@ export default class Cave {
     this.shapes[side] ??= this.shape(land);
     const { squares, water } = this.shapes[side];
     this.squares = squares;
+    this.pools = water.map((w) => ({ level: w.position.y, ball: w.geometry.boundingSphere.clone().translate(w.position), water: w }));
     this.lit = things.filter((t) => lamp(t));
     this.paint(land, side, things, seed);
     this.group.clear();
-    this.group.add(...squares.map((s) => s.mesh), water, this.dust, this.halos);
+    this.group.add(...squares.map((s) => s.mesh), ...water, this.halos);
   }
 
   // ---- floors, walls and roofs ----
 
   shape(land) {
     const squares = [];
-    const pool = { at: [], deep: [], hot: [], index: [] };
+    const pools = new Map(); // by height
     const last = land.grids.length - 1;
     land.grids.forEach((g, n) => {
       if (n === last) return; // solid
@@ -131,8 +144,10 @@ export default class Cave {
                 }
                 const wet = land.water(mx, mz);
                 if (Math.min(...hs) < wet && hs[0] < TOP - 0.1) {
+                  if (!pools.has(wet)) pools.set(wet, { at: [], deep: [], hot: [], index: [] });
+                  const pool = pools.get(wet);
                   const q = pool.at.length / 3;
-                  [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(([u, v], e) => { pool.at.push(mx + (u - 0.5) * cell, wet, mz + (v - 0.5) * cell); pool.deep.push(wet - hs[e]); pool.hot.push(wet === LAVA ? 1 : 0); });
+                  [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(([u, v], e) => { pool.at.push(mx + (u - 0.5) * cell, 0, mz + (v - 0.5) * cell); pool.deep.push(wet - hs[e]); pool.hot.push(wet === LAVA ? 1 : 0); });
                   pool.index.push(q, q + 2, q + 1, q + 2, q + 3, q + 1);
                 }
               }
@@ -172,14 +187,21 @@ export default class Cave {
       mesh.receiveShadow = true;
       squares.push({ mesh, from: 0, to: 0 });
     }
-    const w = new THREE.BufferGeometry();
-    w.setAttribute('position', new THREE.Float32BufferAttribute(pool.at, 3));
-    w.setAttribute('normal', new THREE.Float32BufferAttribute(pool.at.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
-    w.setAttribute('aDeep', new THREE.Float32BufferAttribute(pool.deep, 1));
-    w.setAttribute('aHot', new THREE.Float32BufferAttribute(pool.hot, 1));
-    w.setIndex(pool.index);
-    const water = new THREE.Mesh(w, this.wet);
-    water.name = 'pools';
+    const water = [...pools].map(([y, pool]) => {
+      const w = new THREE.BufferGeometry();
+      w.setAttribute('position', new THREE.Float32BufferAttribute(pool.at, 3));
+      w.setAttribute('normal', new THREE.Float32BufferAttribute(pool.at.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+      w.setAttribute('aDeep', new THREE.Float32BufferAttribute(pool.deep, 1));
+      w.setAttribute('aHot', new THREE.Float32BufferAttribute(pool.hot, 1));
+      w.setIndex(pool.index);
+      w.computeBoundingSphere();
+      const mesh = new THREE.Mesh(w, this.wet);
+      mesh.position.y = y;
+      mesh.updateMatrixWorld();
+      mesh.name = 'pools';
+      mesh.receiveShadow = true;
+      return mesh;
+    });
     return { squares, water };
   }
 
@@ -218,7 +240,7 @@ export default class Cave {
       g.restore();
     });
     { // lava lights what lies around it
-      const { position, aHot } = this.shapes[side].water.geometry.attributes;
+      const { position, aHot } = this.shapes[side].water.find((w) => w.position.y === LAVA).geometry.attributes;
       const grid = land.grids[5];
       const [s, t] = [TILE / ((grid.nx - 1) * grid.cell), TILE / ((grid.nz - 1) * grid.cell)];
       g.save();
@@ -277,7 +299,7 @@ export default class Cave {
           vKind = vec3(uKind[place], aPlace.y);`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>\n${HASH}
-          uniform sampler2D uGrass; uniform sampler2D uSoil; uniform sampler2D uGravel; uniform sampler2D uRock; uniform sampler2D uGlow; uniform float uTile; uniform vec4 uBall; uniform vec4 uLamp; uniform float uTime;
+          uniform sampler2D uGrass; uniform sampler2D uSoil; uniform sampler2D uGravel; uniform sampler2D uRock; uniform sampler2D uGlow; uniform sampler2D uSoilR; uniform sampler2D uGravelR; uniform sampler2D uRockR; uniform sampler2D uNoise; uniform float uTile; uniform vec4 uBall; uniform vec4 uLamp; uniform float uTime;
           varying vec3 vAt; varying vec3 vUp; varying vec2 vMap; varying vec3 vRockA; varying vec3 vRockB; varying vec3 vFloorA; varying vec3 vFloorB; varying vec3 vVein; varying vec3 vKind;
           ${LOOSE}`)
         .replace('#include <map_fragment>', /* glsl */`
@@ -287,13 +309,17 @@ export default class Cave {
           float bank = smoothstep(0.88, 0.7, up.y + (cloud(vAt.xz * 5.0 / big) - 0.5) * 0.14);
           vec3 c = vec3(0.0);
           vec3 hot = vec3(0.0);
-          float shine = 0.0;
+          vec4 felt1 = vec4(0.5, 0.5, 0.5, 1.0); // the relief of what covers this spot
+          float deepness = 1.0, slabs = 0.0, stony = 0.0;
+          vec4 fine = grain(abs(up.y) > 0.62 ? vAt.xz : vec2(vAt.x + vAt.z, vAt.y));
+          float far = length(vViewPosition) / uBall.w;
+          float leanFar = smoothstep(60.0, 9.0, far); // from afar it would only flicker
           float open = smoothstep(${(TOP - 0.05).toFixed(3)}, ${(TOP - 0.01).toFixed(3)}, vAt.y) * smoothstep(0.5, 0.9, up.y); // the meadow
           if (bank < 0.99) {
             vec3 soil = zoomed(uSoil, vAt.xz, dx.xz, dy.xz, 0.3) / vec3(0.149, 0.076, 0.035);
             float patch1 = cloud(vAt.xz * 0.5 / big + 3.0) * 0.65 + cloud(vAt.xz * 1.7 / big) * 0.35;
             c = soil * mix(vFloorA, vFloorB, smoothstep(0.35, 0.65, patch1));
-            float stony = smoothstep(0.52, 0.66, cloud(vAt.xz * 0.9 / big + 17.0) + (cloud(vAt.xz * 6.0 / big) - 0.5) * 0.3);
+            stony = smoothstep(0.52, 0.66, cloud(vAt.xz * 0.9 / big + 17.0) + (cloud(vAt.xz * 6.0 / big) - 0.5) * 0.3);
             if (stony > 0.01) c = mix(c, zoomed(uGravel, vAt.xz, dx.xz, dy.xz, 0.24) / vec3(0.375, 0.295, 0.203) * mix(vFloorB, vRockA, 0.5) * 1.15, stony * 0.85);
             if (vKind.y > 0.5) { // old paving, worn and half buried
               vec2 q = vAt.xz / 1.9;
@@ -302,6 +328,7 @@ export default class Cave {
               float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
               float worn = cloud(vAt.xz * 0.22) * 0.7 + cloud(vAt.xz * 1.3) * 0.3;
               float slab = smoothstep(0.62, 0.45, worn);
+              slabs = slab * smoothstep(0.015, 0.05, edge);
               float tone = 0.78 + 0.44 * hash1(id);
               vec3 stone = zoomed(uRock, vAt.xz + id * 3.7, dx.xz, dy.xz, 0.5) / 0.23 * mix(vFloorA, vRockA, 0.25) * tone * (0.35 + 0.65 * smoothstep(0.015, 0.05, edge));
               c = mix(c, stone, slab);
@@ -327,6 +354,21 @@ export default class Cave {
             layer = mix(layer, vFloorA * 0.8, smoothstep(0.6, 0.8, cloud(wall * 1.6 / big + 31.0)) * 0.6);
             c = mix(c, rock * layer, bank);
           }
+          c *= 0.8 + 0.4 * fine.x;
+          vec3 lean = vec3(0.0);
+          if (leanFar > 0.0) {
+            if (bank > 0.5) {
+              int way = abs(up.y) > 0.62 ? 0 : abs(up.x) > abs(up.z) ? 1 : 2;
+              felt1 = way == 0 ? felt(uRockR, vAt.xz, dx.xz, dy.xz, 0.55) : way == 1 ? felt(uRockR, vAt.zy, dx.zy, dy.zy, 0.55) : felt(uRockR, vAt.xy, dx.xy, dy.xy, 0.55);
+              vec2 e = (felt1.xy * 2.0 - 1.0) * 1.5 + fine.zw * 0.7;
+              lean = way == 0 ? vec3(e.x, 0.0, e.y) : way == 1 ? vec3(0.0, e.y, e.x) : vec3(e.x, e.y, 0.0);
+            } else {
+              felt1 = slabs > 0.5 ? felt(uRockR, vAt.xz, dx.xz, dy.xz, 0.5) : stony > 0.5 ? felt(uGravelR, vAt.xz, dx.xz, dy.xz, 0.24) : felt(uSoilR, vAt.xz, dx.xz, dy.xz, 0.3);
+              vec2 e = (felt1.xy * 2.0 - 1.0) * 1.3 + fine.zw * 0.6;
+              lean = vec3(e.x, 0.0, e.y);
+            }
+          }
+          float open1 = mix(1.0, felt1.a, leanFar);
           float dark = vKind.z;
           if (dot(vVein, vec3(1.0)) > 0.01) { // cracks that glow
             float crack = 0.0;
@@ -355,34 +397,34 @@ export default class Cave {
           c *= 1.0 - 0.6 * near * near * smoothstep(2.4, 0.9, -off.y / uBall.w) * step(0.0, up.y);
           diffuseColor.rgb *= c;`)
         .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += hot;')
-        .replace('#include <normal_fragment_maps>', /* glsl */`{
-          float l = dot(c, vec3(0.33));
-          vec3 sx = dFdx(-vViewPosition); vec3 sy = dFdy(-vViewPosition);
-          vec3 r1 = cross(sy, normal); vec3 r2 = cross(normal, sx);
-          float det = dot(sx, r1);
-          float dist = length(vViewPosition);
-          float k = 0.009 * dist * smoothstep(30.0, 7.0, dist / uBall.w) / max(1.0, l * 2.0); // from afar it would only flicker
-          normal = normalize(abs(det) * normal - sign(det) * (dFdx(l) * r1 + dFdy(l) * r2) * k);
-        }`);
+        .replace('#include <roughnessmap_fragment>', `// stone is smoother than earth, and here and there water seeps through
+          float seep = smoothstep(0.66, 0.82, cloud(vec2(vAt.x + vAt.z * 0.7, vAt.y * 0.16) * 0.5 / big + 11.0)) * bank * (1.0 - open);
+          float roughnessFactor = clamp(mix(0.95, 0.74, max(bank, slabs)) + (felt1.b - 0.5) * 0.6 + (fine.y - 0.5) * 0.2, 0.3, 1.0);
+          roughnessFactor = mix(roughnessFactor, 0.2, seep);
+          diffuseColor.rgb *= 1.0 - 0.4 * seep;`)
+        .replace('#include <normal_fragment_maps>', LEAN)
+        .replace('#include <aomap_fragment>', OPEN.replaceAll('open', 'open1'));
     };
     return m;
   }
 
   // ---- lakes and lava ----
 
-  pools() {
+  poolLook() {
     const m = new THREE.MeshStandardMaterial({
       color: '#2f7f84', roughness: 0.06, metalness: 0.0, transparent: true, envMapIntensity: 1.3,
     });
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.shared);
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aDeep; attribute float aHot; varying float vDeep; varying float vHot; varying vec3 vAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position; vDeep = aDeep; vHot = aHot;');
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aDeep; attribute float aHot; varying float vDeep; varying float vHot; varying vec3 vAt; varying vec3 vWorld;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = (modelMatrix * vec4(position, 1.0)).xyz; vWorld = vAt; vDeep = aDeep; vHot = aHot;');
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>\n${HASH}
-          uniform vec4 uBall; uniform float uTime; varying float vDeep; varying float vHot; varying vec3 vAt;
+          uniform vec4 uBall; uniform float uTime; varying float vDeep; varying float vHot; varying vec3 vAt; varying vec3 vWorld; uniform sampler2D uNoise;
+          ${MIRROR}
           vec2 ripple(vec2 p, float t) { return vec2(cos(p.x * 3.1 + p.y * 1.7 + t) + 0.7 * cos(p.x * 5.3 - p.y * 4.1 - t * 1.4), sin(p.y * 3.7 - p.x * 1.3 + t * 1.1) + 0.7 * sin(p.y * 6.1 + p.x * 3.3 + t * 1.6)); }`)
         .replace('#include <map_fragment>', /* glsl */`
           vec3 burn = vec3(0.0);
+          vec2 lean = vec2(0.0);
           float cover = 1.0;
           if (vHot > 0.5) {
             vec2 p = vAt.xz * 0.21;
@@ -402,51 +444,22 @@ export default class Cave {
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vHot > 0.5 ? 0.9 : 0.07;')
         .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += burn;')
         .replace('#include <normal_fragment_maps>', /* glsl */`{
-          vec2 r = ripple(vAt.xz * 0.5, uTime * 1.2) * 0.03;
+          vec2 fine = (texture2D(uNoise, vAt.xz * 0.11 + uTime * 0.007).ba + texture2D(uNoise, vAt.zx * 0.17 - uTime * 0.009).ba - 1.0) * 0.14;
+          vec2 r = ripple(vAt.xz * 0.5, uTime * 1.2) * 0.02 + fine;
           vec2 off = vAt.xz - uBall.xz;
           float d = length(off);
           r += off / max(d, 0.001) * sin(d * 9.0 / max(uBall.w, 0.3) - uTime * 9.0) * 0.12 * smoothstep(5.0, 1.0, d / uBall.w) * step(uBall.y, vAt.y + uBall.w * 1.2);
           normal = normalize((viewMatrix * vec4(normalize(vec3(r.x, 1.0, r.y)), 0.0)).xyz);
+          lean = r;
         }`)
         .replace('#include <opaque_fragment>', `float edge = 1.0 - abs(dot(normal, normalize(vViewPosition)));
-          diffuseColor.a = vHot > 0.5 ? 1.0 : mix(0.62, 0.96, smoothstep(0.1, 0.9, edge)) * cover;\n#include <opaque_fragment>`);
+          diffuseColor.a = vHot > 0.5 ? 1.0 : mix(0.62, 0.96, smoothstep(0.1, 0.9, edge)) * cover;
+          if (vHot < 0.5) {${SURFACE}}\n#include <opaque_fragment>`);
     };
     return m;
   }
 
-  // ---- what floats in the air: dust, spores, embers ----
-
-  motes() {
-    const g = new THREE.BufferGeometry();
-    const R = random(3);
-    g.setAttribute('position', new THREE.Float32BufferAttribute(Array.from({ length: DUST * 3 }, () => R()), 3));
-    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
-    const m = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      uniforms: {
-        uTime: { value: 0 }, uSize: { value: 1 }, uBox: { value: 1 }, uMid: { value: new THREE.Vector3() }, uColour: { value: new THREE.Color() }, uRise: { value: 0 }, uStrong: { value: 0 },
-      },
-      vertexShader: /* glsl */`
-        uniform float uTime, uSize, uBox, uRise; uniform vec3 uMid; varying float vA;
-        void main() {
-          vec3 p = position;
-          vec3 drift = vec3(sin(uTime * 0.21 + p.y * 40.0), sin(uTime * 0.17 + p.x * 40.0), cos(uTime * 0.19 + p.z * 40.0)) * 0.05;
-          p = fract(p + drift + vec3(0.0, uTime * uRise, 0.0) - uMid / uBox) - 0.5; // a box that travels along; what leaves on one side comes in on the other
-          vec4 at = viewMatrix * vec4(uMid + p * uBox, 1.0);
-          gl_Position = projectionMatrix * at;
-          float rim = smoothstep(0.5, 0.34, max(max(abs(p.x), abs(p.y)), abs(p.z)));
-          vA = rim * (0.45 + 0.55 * sin(uTime * (1.0 + position.x * 3.0) + position.z * 50.0));
-          gl_PointSize = clamp(uSize * (0.5 + position.y) / -at.z, 1.0, 26.0);
-        }`,
-      fragmentShader: 'uniform vec3 uColour; uniform float uStrong; varying float vA; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; float a = smoothstep(1.0, 0.0, d); gl_FragColor = vec4(uColour * a * a * max(vA, 0.0) * uStrong, 1.0); }',
-    });
-    const mesh = new THREE.Points(g, m);
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 6;
-    return mesh;
-  }
+  // ---- lights ----
 
   /** A soft round shine about everything that gives light. */
   shines(room = 260) {
@@ -467,7 +480,7 @@ export default class Cave {
           at.xy += position.xy * aTint.w;
           gl_Position = projectionMatrix * at;
         }`,
-      fragmentShader: 'varying vec2 vAt; varying vec3 vTint; void main() { float d = 1.0 - min(1.0, length(vAt)); gl_FragColor = vec4(vTint * d * d * d, 1.0); }',
+      fragmentShader: 'varying vec2 vAt; varying vec3 vTint; void main() { float d = 1.0 - min(1.0, length(vAt)); d *= d * d; gl_FragColor = vec4(vTint * vTint * d * d * 1.6, 1.0); }',
     });
     const mesh = new THREE.InstancedMesh(g, m, room);
     mesh.frustumCulled = false;
@@ -482,21 +495,11 @@ export default class Cave {
     u.uTime.value = time;
     u.uBall.value.set(ball.x, ball.y, ball.z, ball.size / 2);
     u.uTile.value = clamp(Math.log2(ball.size / 0.04), 0, 8) * 0.7;
-    const k = Math.min(6, Math.round(v));
     const under = clamp(v * 1.6, 0, 1);
     u.uLamp.value.set(1.0 * under, 0.85 * under, 0.62 * under, 5.5);
     this.squares.forEach((s) => { s.mesh.visible = s.from <= Math.floor(v) + below && s.to >= Math.floor(v); });
 
-    const dust = this.dust.material.uniforms;
     const D = ball.size;
-    dust.uTime.value = time;
-    dust.uBox.value = D * 15;
-    dust.uSize.value = D * (k === 6 ? 60 : k === 5 ? 70 : 44) * (window.innerHeight / 700); // eslint-disable-line no-nested-ternary
-    dust.uMid.value.set(ball.x, ball.y + D, ball.z).lerp(camera.position, 0.3);
-    dust.uColour.value.set(['#fff2c0', '#ffce8a', '#cfd6ff', '#ffdf9a', '#9affdc', '#7fd0ff', '#ff8a30'][k]);
-    dust.uRise.value = [0.01, 0.004, 0.004, 0.004, 0.006, 0.014, 0.03][k];
-    dust.uStrong.value = [0.25, 0.4, 0.35, 0.45, 0.6, 0.95, 1.3][k];
-
     let n = 0;
     const m = new THREE.Matrix4();
     this.lit.forEach((t) => {

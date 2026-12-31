@@ -1,9 +1,10 @@
 // Beetle Ball: puts the pieces together and runs the clock.
 import * as THREE from 'three';
+import Air, { DRIFTS } from './air.js';
 import Ball from './ball.js';
 import Beetle from './beetle.js';
 import describe, { WISHES } from './catalog.js';
-import Cave from './cave.js';
+import Cave, { MOTES } from './cave.js';
 import {
   HEART, PLACES, SHAFTS, arrival, level as depthOf,
 } from './deep.js';
@@ -11,8 +12,11 @@ import Field from './field.js';
 import Ground, { picture } from './ground.js';
 import Input from './input.js';
 import Items from './items.js';
+import Lens from './lens.js';
 import { sideOf } from './level.js';
 import LEVELS from './levels.js';
+import { noise, softenShadows } from './maps.js';
+import Mirror from './mirror.js';
 import steer from './pilot.js';
 import Sky from './sky.js';
 import Sound from './sound.js';
@@ -44,18 +48,26 @@ class Game {
     this.beetle = beetle;
     this.ui = ui;
     this.sound = new Sound(saved.sound);
-    this.renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('world'), antialias: !small || window.devicePixelRatio < 2, powerPreference: 'high-performance', stencil: false });
+    this.renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('world'), antialias: false, powerPreference: 'high-performance', stencil: false });
     const { renderer } = this;
-    renderer.toneMapping = THREE.NeutralToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMapping = THREE.NoToneMapping; // the lens does it
+    const least = query.has('look') ? Number(query.get('look')) : 2;
+    this.lens = new Lens(renderer, Math.min(least, small ? 1 : 2), small && window.devicePixelRatio >= 2 ? 0 : 4);
+    this.mirror = new Mirror(renderer, small ? 0.32 : 0.5);
+    softenShadows(...(small ? [4, 8, 3.2] : [6, 14, 5.2]));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(48, 1, 0.01, 400);
     this.sky = new Sky(renderer, this.scene, small ? 1024 : 2048);
     this.suns = new Suns();
-    this.scene.add(items.group, ground.group, this.cave.group, beetle.holder, this.suns.mesh);
-    items.prepare(renderer);
+    this.air = new Air(small ? 180 : 400);
+    this.scene.add(items.group, ground.group, this.cave.group, beetle.holder, this.suns.mesh, this.air.group);
+    const grains = noise(renderer);
+    items.prepare(renderer, grains, small ? 0.5 : 1);
+    items.uniforms.uGrain.value = small ? 0 : 1;
+    ground.prepare(renderer, grains, this.mirror);
+    this.cave.prepare(renderer, ground);
 
     this.input = new Input(renderer.domElement, document.getElementById('stick'));
     this.input.onDash = () => this.dash();
@@ -127,6 +139,7 @@ class Game {
       this.items.uniforms.uLamp.value.setScalar(0);
     }
     this.sky.set(this.moods, side);
+    this.air.clear();
     this.yaw = this.face ?? p.start.face;
     this.face = null;
     this.beetle.heading = this.yaw;
@@ -262,6 +275,7 @@ class Game {
     const { ball, ui, sound, items } = this;
     const quiet = this.mode === 'title';
     ball.events.forEach(([what, a, b, c]) => {
+      this.air.event(what, a, ball, this.soil());
       if (quiet) return;
       if (what === 'take') {
         const k = items.list[a.kind];
@@ -296,6 +310,9 @@ class Game {
     });
     ball.events.length = 0;
   }
+
+  /** Colour of the dust here. */
+  soil() { return this.level.deep ? [0.5, 0.38, 0.27] : [0.62, 0.5, 0.34]; }
 
   wishDirection(dt) {
     if (this.auto) return this.auto(this, dt);
@@ -369,7 +386,9 @@ class Game {
     }
     field.update(dt, this.time, ball);
     if (this.level.deep) this.sink();
+    this.air.time = this.time;
     this.events();
+    this.air.roll(ball, dt, this.soil());
     this.beetle.update(dt, ball, field, this.yaw, this.ended > 0);
     const speed = Math.hypot(ball.vx, ball.vz) / ball.topSpeed;
     this.sound.roll(this.mode === 'title' ? 0 : clamp(speed, 0, 1.4), ball.size, ball.grounded);
@@ -437,7 +456,23 @@ class Game {
     } else this.ground.update(this.time, ball, camera, this.moods[0].wet ?? 0, this.yaw);
     this.suns.update(this.time, ball.size, this.field);
     this.sky.update(this.time, ball, camera);
-    this.renderer.render(this.scene, camera);
+    this.items.uniforms.uWidth.value = ball.size;
+    const { deep } = this.level;
+    const pixels = (this.renderer.domElement.height / 2) * camera.projectionMatrix.elements[5];
+    this.air.update(this.time, ball, camera, pixels, deep ? MOTES[Math.min(6, Math.round(this.depth))] : DRIFTS[this.moods[0].id], this.sky.sun.color.toArray().map((v, i) => v * ball.lit[i] * (deep ? 0.8 : 1.15)));
+    this.reflect();
+    this.lens.grade(...this.sky.graded(this.level.deep ? this.depth : 0));
+    this.lens.shoot(this.scene, camera, { ball, beetle: this.beetle.holder.position, sun: this.sky.sun, time: this.time, dt, still: calm });
+  }
+
+  /** The nearest still water in view mirrors what stands around it. */
+  reflect() {
+    const { camera, frustum, mirror, ball, lens } = this;
+    const { pools } = this.level.deep ? this.cave : this.ground;
+    const far = (p) => Math.max(0, p.ball.center.distanceTo(camera.position) - p.ball.radius);
+    const [pool] = lens.rich ? pools.filter((p) => p.level > -100 && frustum.intersectsSphere(p.ball) && far(p) < ball.size * 40 + 5 && (!this.level.deep || Math.abs(p.level + ball.size / 2 - ball.y) < 12)).sort((a, b) => far(a) - far(b)) : [];
+    if (!pool) { mirror.off(); return; }
+    mirror.shoot(this.scene, camera, pool.level, [...pools.map((p) => p.water), this.suns.mesh, this.air.group, this.cave.halos, ...(this.ground.grass ? [this.ground.grass] : [])], small ? 2 : 1);
   }
 
   /** The light on the ball and the beetle, which are not among the things in the field. */
@@ -458,14 +493,14 @@ class Game {
     this.adapt(real);
   }
 
-  /** Fewer pixels when frames come late, more when there is room. */
+  /** Fewer pixels when frames come late, then a plainer picture; more pixels when there is room. */
   adapt(real) {
     if (query.has('fixed') || real <= 0 || real > 0.09) return;
     this.slow = real > 1 / 50 ? this.slow + 1 : Math.max(0, this.slow - 0.5);
     this.quick = real < 1 / 57 ? this.quick + 1 : 0;
     if (this.slow > 40) {
       this.slow = 0;
-      if (this.sharp > 0.85) this.sharp = Math.max(0.85, this.sharp * 0.87); else this.detail = Math.max(0.6, this.detail - 0.1);
+      if (this.sharp > 0.85 && (this.sharp > 1.2 || !this.lens.rich)) this.sharp = Math.max(0.85, this.sharp * 0.87); else if (this.lens.rich) this.lens.rich -= 1; else this.detail = Math.max(0.6, this.detail - 0.1);
       this.tries = (this.tries ?? 0) + 1;
       this.resize();
     } else if (this.quick > 420 && this.sharp < this.sharpest && (this.tries ?? 0) < 3) {
@@ -483,7 +518,7 @@ async function main() {
   probe.getExtension('WEBGL_lose_context')?.loseContext();
   const show = (text) => { document.getElementById('bar').style.height = `${Math.round(Math.min(1, (got.items + got.atlas) / 11.05e6) * 100)}%`; if (text) document.getElementById('loadText').textContent = text; };
   const [items, ground, rock, beetle] = await Promise.all([
-    Items.load((k, n) => { got[k] = n; show(); }, { bump: !small }),
+    Items.load((k, n) => { got[k] = n; show(); }),
     Ground.load(),
     picture('data/rock.webp'),
     Beetle.load(),

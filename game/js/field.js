@@ -338,7 +338,7 @@ export default class Field {
             }
             const sway = k.foliage ? 0.035 : SWAY[k.id] ?? 0;
             if (k.anim) items.batch(t.kind, far).add(t.m, 0, k.anim.at - k.v[0], k.v[1], k.anim.amp / k.reach, k.move === 'stay' ? t.phase + time / k.anim.beat : t.phase, cr, cg, cb, g, cast);
-            else items.batch(t.kind, far).add(t.m, 0, 0, -sway, 0, time * 1.6 + t.x + t.z, cr, cg, cb, g, cast);
+            else items.batch(t.kind, far).add(t.m, 0, 0, -sway, k.soft, time * 1.6 + t.x + t.z, cr, cg, cb, g, cast);
             drawn += 1;
           }
         }

@@ -92,6 +92,12 @@ const SHINE = {
   giant_mushroom: [[0.8, 0.35, 1.2], 2.8, 0.6], tall_mushroom: [TEAL, 3.2, 0.6], bouncy_mushroom: [[1.2, 0.25, 0.45], 3, 0.45],
   lava_rock: [FIRE, 2.6, 0.3], lava_bomb: [FIRE, 2.8, 0.4], magma_geode: [FIRE, 3.4, 0.6], fire_crystal: [FIRE, 3.4, 0.7], small_volcano: [FIRE, 2.6, 0.5], steam_vent: [FIRE, 1.8, 0.3], magma_slug: [FIRE, 2, 0.3], fire_crab: [FIRE, 1.8, 0.2], meteorite: [[0.6, 0.4, 1.2], 2.4, 0.4], earth_core: [[1.4, 0.7, 0.2], 2.6, 1],
 };
+/** What lets light through, and how much: leaves and petals most, fruit and sweets a little. */
+const SOFT = {
+  0.9: ['petal', 'clover', 'leaf', 'feather', 'daisy', 'tulip', 'rose', 'sunflower', 'pansy', 'marigold', 'poppy', 'lavender', 'bluebell', 'lily_pad', 'potted_geranium', 'pinwheel', 'kite', 'gumdrop', 'corn_stalk', 'flower_bed', 'frisbee', 'garden_umbrella', 'dandelion', 'lawn_flamingo'],
+  0.6: ['blueberry', 'cherry', 'strawberry', 'radish', 'lemon', 'tomato', 'cabbage', 'toadstool', 'mushroom', 'pea_pod', 'jam_jar', 'honey_jar', 'lemonade', 'glowcap', 'glowcaps', 'giant_mushroom', 'tall_mushroom', 'bouncy_mushroom', 'ant_eggs', 'cocoon', 'amber', 'hedge', 'topiary', 'tent', 'farm_stand', 'rubber_duck'],
+  0.35: ['egg', 'apple', 'carrot', 'watermelon', 'pumpkin', 'eggplant', 'corn_cob', 'cheese', 'popcorn', 'cupcake', 'donut', 'peanut', 'hay_bale', 'round_bale', 'tennis_ball', 'dino_egg', 'birthday_cake', 'teacup', 'golf_ball', 'geode', 'crystals', 'pink_crystals', 'crystal_spire', 'crystal_beam', 'crystal_shard', 'ruby', 'emerald', 'diamond'],
+};
 /** What throws the ball up, in ball widths a second. */
 const SPRING = { bouncy_mushroom: 13 };
 
@@ -117,6 +123,7 @@ export default function describe(list) {
     item.voice = VOICES[e.id] ?? null;
     item.shine = SHINE[e.id] ?? null;
     item.spring = SPRING[e.id] ?? 0;
+    item.soft = e.foliage ? 1 : Number(Object.keys(SOFT).find((v) => SOFT[v].includes(e.id)) ?? 0);
     item.fixed = FIXED.has(e.id);
     item.stand = STAND.has(e.id);
     if (STILL.has(e.id)) item.move = 'stay';
