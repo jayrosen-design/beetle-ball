@@ -1,6 +1,6 @@
 # Beetle Ball
 
-[![A ball of dung rolls up lunch, fences, cows and the barn, then lost toys, treasure, crystals and volcanoes underground](docs/trailer.webp)](docs/trailer.mp4)
+[![A ball of dung rolls up fences, cows and the barn, then treasure and volcanoes underground, then giraffes, a painted sky and a theme park](docs/trailer.webp)](docs/trailer.mp4)
 
 **[Watch the trailer](docs/trailer.mp4)** (60 seconds, with sound)
 
@@ -38,9 +38,9 @@ Each place is closed at the bottom by a lid that is also the next thing to roll 
 
 | | |
 |---|---|
-| ![A ball of larvae and ants among glowing mushrooms](docs/deep-ants.jpg) | ![A ball with a bathtub and a drum on it among garden gnomes, marbles and teddy bears](docs/deep-lost.jpg) |
-| ![A ball of boulders, bones and a barrel among crystals in the dinosaur dig](docs/deep-dig.jpg) | ![A ball of columns and gold in the buried temple](docs/deep-temple.jpg) |
-| ![A ball of giant mushrooms beside a cave pond](docs/deep-glow.jpg) | ![A ball of crystals with two tunnelling machines on it among lava rocks](docs/deep-core.jpg) |
+| ![A ball with a walnut on it among glowing blue mushrooms and ants](docs/deep-ants.jpg) | ![A ball with a drum and a witch's hat on it among jam jars, tennis balls and teacups](docs/deep-lost.jpg) |
+| ![A ball of boulders and a barrel in the dinosaur dig](docs/deep-dig.jpg) | ![A ball of columns and stone blocks among treasure chests in the buried temple](docs/deep-temple.jpg) |
+| ![A ball of giant mushrooms and crystals in the glowing cave](docs/deep-glow.jpg) | ![The Earth's core lies beside a ball of crystals and dark rock, at the edge of the lava](docs/deep-core.jpg) |
 
 ## Petal Patch Farm
 
@@ -57,9 +57,9 @@ Each place is closed at the bottom by a lid that is also the next thing to roll 
 On a phone, one thumb does everything:
 
 <p>
-<img src="docs/phone-start.jpg" width="240" alt="Phone screen at the start of a round, with a 5 cm ball">
-<img src="docs/phone-corn.jpg" width="240" alt="Phone screen in the corn field, with a 2 m ball">
-<img src="docs/phone-barn.jpg" width="240" alt="Phone screen with the barn on a ball almost 10 m wide">
+<img src="docs/phone-start.jpg" width="240" alt="Phone screen at the start of a round, with a 6 cm ball">
+<img src="docs/phone-deep.jpg" width="240" alt="Phone screen in the glowing cave, 68 m down, with a ball of almost 7 m">
+<img src="docs/phone-sky.jpg" width="240" alt="Phone screen at the painted sky, which is falling over">
 </p>
 
 The videos and pictures were taken in the game while a computer player rolled. Shots without the size and clock use a closer camera than the player gets.
