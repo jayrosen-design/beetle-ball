@@ -62,6 +62,8 @@ On a phone, one thumb does everything:
 <img src="docs/phone-sky.jpg" width="240" alt="Phone screen at the painted sky, which is falling over">
 </p>
 
+<img src="docs/cover-small.jpg" width="240" alt="Album cover: the green beetle pushes a ball full of instruments, with the barn and a giraffe on top">
+
 The music is 20 songs made for the game: each level has its own, and they change as the ball grows or goes deeper. [The soundtrack list](docs/soundtrack.md) says which song plays when.
 
 The videos and pictures were taken in the game while a computer player rolled. Shots without the size and clock use a closer camera than the player gets.

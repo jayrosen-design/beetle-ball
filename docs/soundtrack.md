@@ -1,5 +1,7 @@
 # Beetle Ball: soundtrack list for Suno v6.1
 
+<img src="cover.jpg" width="480" alt="Album cover: the green beetle pushes a ball full of instruments, with the barn and a giraffe on top">
+
 All 20 songs are made and play in the game. Below: when each one plays, and the prompt it came from.
 
 20 instrumental tracks. The spirit is Katamari Damacy's: sunny Shibuya-kei, lounge, samba, big band and toy instruments, played with a straight face. One tune runs through all of it, a five-note hook that climbs like a growing ball.
