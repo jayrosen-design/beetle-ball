@@ -477,7 +477,9 @@ class Game {
       const u = this.items.uniforms;
       u.uLamp.value.copy(this.cave.shared.uLamp.value);
       u.uBall.value.copy(this.cave.shared.uBall.value);
-      this.brighten(this.cave.light(ball.x, ball.z, [1, 1, 1]).map((v, i) => v + u.uLamp.value.getComponent(i) * 0.7));
+      const near = this.cave.light(ball.x, ball.z, [1, 1, 1]).map((v, i) => v + u.uLamp.value.getComponent(i) * 0.7);
+      const most = Math.max(...near);
+      this.brighten(near.map((v) => v * Math.min(1, (0.9 + most * 0.2) / most))); // beside many lamps, or the load turns white
     } else {
       this.ground.update(this.time, ball, camera, this.moods[0].wet ?? 0, this.yaw);
       if (this.painted) {

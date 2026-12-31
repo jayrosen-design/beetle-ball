@@ -14,7 +14,17 @@ Three levels, six minutes each:
 
 ## The Serengeti
 
+[![A ball rolls up a savanna, tears down the painted sky and rolls through the theme park behind it](docs/safari-demo.webp)](docs/safari-demo.mp4)
+
+**[Watch the Serengeti video](docs/safari-demo.mp4)** (40 seconds, with sound; it gives the surprise away)
+
 The round starts at a pile of dung on the savanna. Then a park ticket lies in the grass, a rock turns out to be a loudspeaker, and the horizon turns out to be a wall. When the ball is big enough it rolls up the sky itself, and behind it lies Bug Gardens, a Florida theme park: this Serengeti was an exhibit all along. The park has a carousel, a coaster whose track you can take away, a big wheel and, on its hill, a giant beetle.
+
+| | |
+|---|---|
+| ![A small ball on red earth in front of a cooking pot](docs/safari-dawn.jpg) | ![A ball of pots and termite mounds on the savanna; the horizon behind it is painted](docs/safari-wall.jpg) |
+| ![Panels of painted sky tip over onto the ball, and a theme park shows behind them](docs/safari-sky.jpg) | ![A ball with two giraffes on it rolls after a third one, straight through the camp](docs/safari-herd.jpg) |
+| ![A ball carries off the coaster station, rails and all](docs/safari-coaster.jpg) | ![A ball rolls through the fair, past the teacups](docs/safari-park.jpg) |
 
 ## Down the ant hole
 

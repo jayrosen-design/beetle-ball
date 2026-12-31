@@ -127,10 +127,13 @@ function look(material, shared, leaf) {
         vAt = aUv;
         vSoft = aA.y > 0.5 ? 0.35 : aA.z;
         vSkin = position;
-        if (uLamp.w > 0.0 && aN4.w < 0.0) vPaint.rgb *= 1.0 + 0.55 * aN4.w; // underground what shines by itself keeps its colour
-        else if (uLamp.w > 0.0) {
+        if (uLamp.w > 0.0) {
           float away = length((modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz - uBall.xyz) / uBall.w;
-          vPaint.rgb += aPaint.rgb * aPaint.rgb * uLamp.rgb * min(vec3(1.0), aB.rgb * 2.0) * 0.8 / (1.0 + away * away / (uLamp.w * uLamp.w));
+          float held = smoothstep(2.2, 1.3, away); // on the ball everything shines less, or together it turns into one white spot
+          if (aN4.w < 0.0) { // underground what shines by itself keeps its colour
+            vPaint.rgb *= 1.0 + 0.55 * aN4.w;
+            vMore.x *= 1.0 - 0.8 * held;
+          } else vPaint.rgb += aPaint.rgb * aPaint.rgb * uLamp.rgb * min(vec3(1.0), aB.rgb * 2.0) * (0.8 - 0.5 * held) / (1.0 + away * away / (uLamp.w * uLamp.w));
         }`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAGMENT_HEAD}${leaf ? '' : SKY}`)
