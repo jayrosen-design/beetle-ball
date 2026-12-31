@@ -50,9 +50,9 @@ Each place is closed at the bottom by a lid that is also the next thing to roll 
 
 | | |
 |---|---|
-| ![A 5 cm ball among clover, dice and cherries](docs/start.jpg) | ![A ball with barrels on it rips through the picket fences](docs/fences.jpg) |
-| ![A cow runs from a ball of garden beds, fences and a scarecrow](docs/cows.jpg) | ![A ball full of planks and garden beds rolls through the corn field](docs/corn.jpg) |
-| ![A ball with silos on it takes the farmhouse](docs/farmhouse.jpg) | ![The barn swings up on the ball](docs/barn.jpg) |
+| ![A 5 cm ball among dice, mushrooms and a radish](docs/start.jpg) | ![A ball with barrels on it rips through the picket fences](docs/fences.jpg) |
+| ![Cows run from a ball of hay bales, crates and a giant toadstool](docs/cows.jpg) | ![A ball rolls through the corn field at dusk](docs/corn.jpg) |
+| ![A ball full of maple trees comes for the farmhouse](docs/farmhouse.jpg) | ![The barn hangs on the ball, upside down](docs/barn.jpg) |
 
 On a phone, one thumb does everything:
 
