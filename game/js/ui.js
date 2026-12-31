@@ -137,7 +137,7 @@ export default class Ui {
     const best = saved[this.level.best];
     $('best').textContent = best ? `Best ball ${sizeText(best).join(' ')}` : '';
     $('lead').textContent = this.level.lead;
-    ['farm', 'deep'].forEach((id) => $(id).setAttribute('aria-pressed', String(id === this.level.id)));
+    document.querySelectorAll('.levels button').forEach((b) => b.setAttribute('aria-pressed', String(b.id === this.level.id)));
     $('bookCount').textContent = saved.found.length ? `${saved.found.length}/${this.list.length}` : '';
   }
 

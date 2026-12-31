@@ -17,6 +17,10 @@ export const DRIFTS = {
   noon: { colour: '#fffbe0', rise: 0.004, strong: 0.35, size: 30, leaves: ['#f4a9c0', '#ffffff'] },
   golden: { colour: '#ffd070', rise: 0.006, strong: 0.95, size: 42, leaves: ['#e0702a', '#f0b23a'] },
   afterrain: { colour: '#e8f6ff', rise: -0.01, strong: 0.3, size: 26, leaves: ['#7fae4a', '#b8c860'] },
+  dawn: { colour: '#ffd9a0', rise: 0.006, strong: 0.8, size: 38, leaves: ['#d9b45c', '#b8863c'] },
+  blaze: { colour: '#fff0c8', rise: 0.008, strong: 0.5, size: 32, leaves: ['#dcb85f', '#c08c44'] },
+  dusk: { colour: '#ffb070', rise: 0.006, strong: 0.95, size: 42, leaves: ['#d98b3e', '#a8682f'] },
+  fair: { colour: '#fff6d8', rise: 0.004, strong: 0.35, size: 30, leaves: ['#ff5d8f', '#ffd23f', '#4fc3e8'] }, // confetti
 };
 
 export default class Air {

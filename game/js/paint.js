@@ -35,8 +35,8 @@ const LITTER = {
 const EARTH = new Set(['flower_bed', 'raised_bed', 'picnic_blanket', 'sandbox', 'stepping_stone', 'stone_steps', 'chicken_coop', 'farmhouse', 'doghouse', 'outhouse']);
 const STONE = new Set(['greenhouse', 'barn', 'silo', 'well', 'water_tower']);
 
-/** Returns two canvases: the materials (red gravel, green soil, blue dry grass) and the tint (grey leaves things as they are). */
-export default function paint(span, size, side, things, seed) {
+/** Two canvases to paint the ground on: the materials (red gravel, green soil, blue dry grass) and the tint (grey leaves things as they are), with what it takes to paint them in metres. */
+export function brushes(span, size, side, things, seed) {
   const [lay, tint] = [0, 1].map(() => {
     const c = document.createElement('canvas');
     c.width = size;
@@ -73,6 +73,50 @@ export default function paint(span, size, side, things, seed) {
     g.stroke();
   };
 
+  const specks = (n, x, z, rx, rz, colours, wide, k = 0.8) => {
+    if (!inside(x, z, Math.max(rx, rz))) return;
+    for (let i = 0; i < n; i += 1) {
+      const a = R() * TAU;
+      const r = Math.sqrt(R()) * (0.4 + 0.6 * R());
+      tint.globalAlpha = k * R.range(0.5, 1);
+      tint.fillStyle = R.pick(colours);
+      tint.save();
+      tint.translate(x + Math.sin(a) * r * rx, z + Math.cos(a) * r * rz);
+      tint.rotate(R() * 3);
+      const w = Math.max(wide * R.range(0.6, 1.3), 1.4 / s);
+      tint.fillRect(-w / 2, -w * 0.3, w, w * 0.6);
+      tint.restore();
+    }
+    tint.globalAlpha = 1;
+  };
+
+  /** Shade at the foot of things, and what falls from the trees. */
+  const feet = () => {
+    things.forEach(({ k, x, z, rot, scale, on }) => {
+      if (on !== null || !inside(x, z, 6)) return;
+      const f = LITTER[k.id];
+      if (f) { const r = k.flat * scale; specks(Math.round((fine ? 34 : 9) * r * r * 0.5), x, z, r * 1.1, r * 1.1, f, fine ? 0.09 : 0.2, 0.85); blob(tint, x, z, r * 0.8, r * 0.8, '70,78,78', 0.4, 0.2); return; }
+      if (!k.fixed || k.dims[1] * scale < 0.15 || k.need * scale < 0.4) return;
+      tint.save();
+      tint.translate(x, z);
+      tint.rotate(-rot);
+      const [w, d] = [(k.dims[0] / 2) * scale, (k.dims[2] / 2) * scale];
+      const out = Math.min(0.5, 0.12 + k.dims[1] * scale * 0.12);
+      [[out, 0.16], [out * 0.55, 0.2], [out * 0.2, 0.24]].forEach(([o, a]) => { tint.fillStyle = `rgba(48,44,44,${a})`; tint.beginPath(); tint.roundRect(-w - o, -d - o, (w + o) * 2, (d + o) * 2, o); tint.fill(); });
+      tint.restore();
+    });
+  };
+  return {
+    lay, tint, R, fine, inside, start, blob, line, specks, feet, out: [lay.canvas, tint.canvas],
+  };
+}
+
+/** The farm. */
+export default function paint(span, size, side, things, seed) {
+  const {
+    lay, tint, R, fine, inside, start, blob, line, specks, feet, out,
+  } = brushes(span, size, side, things, seed);
+
   // ---- materials ----
   start(lay, '#000');
   lay.globalCompositeOperation = 'lighter';
@@ -104,23 +148,6 @@ export default function paint(span, size, side, things, seed) {
     tint.rotate(turn);
     for (let i = 0; i * wide < r * 2; i += 1) { tint.fillStyle = i % 2 ? light : dark; tint.fillRect(-r + i * wide, -r, wide, r * 2); }
   });
-  const specks = (n, x, z, rx, rz, colours, wide, k = 0.8) => {
-    if (!inside(x, z, Math.max(rx, rz))) return;
-    for (let i = 0; i < n; i += 1) {
-      const a = R() * TAU;
-      const r = Math.sqrt(R()) * (0.4 + 0.6 * R());
-      tint.globalAlpha = k * R.range(0.5, 1);
-      tint.fillStyle = R.pick(colours);
-      tint.save();
-      tint.translate(x + Math.sin(a) * r * rx, z + Math.cos(a) * r * rz);
-      tint.rotate(R() * 3);
-      const w = Math.max(wide * R.range(0.6, 1.3), 1.4 / s);
-      tint.fillRect(-w / 2, -w * 0.3, w, w * 0.6);
-      tint.restore();
-    }
-    tint.globalAlpha = 1;
-  };
-
   // patches in the grass, of all sizes: nowhere looks like the next place
   for (let i = 0; i < (fine ? 90 : 260); i += 1) blob(tint, R.range(-0.5, 0.5) * span, R.range(-0.5, 0.5) * span, R.range(0.02, 0.09) * span, R.range(0.02, 0.09) * span, R.pick(['152,158,96', '100,120,92', '112,140,120', '160,150,100', '96,108,100']), R.range(0.12, 0.4), 0.2);
   // mown lawns
@@ -142,19 +169,6 @@ export default function paint(span, size, side, things, seed) {
     specks(900, 0, 3, 13, 10, ['#f4f1dc', '#e9e0a0', '#a9c46a', '#a9c46a'], 0.05, 0.75); // clover in the lawn
     specks(300, 3.5, -10, 9, 2.2, ['#f3b7c4', '#f4f1dc', '#a9c46a'], 0.06, 0.8);
   }
-  // shade at the foot of things, and what falls from the trees
-  things.forEach(({ k, x, z, rot, scale, on }) => {
-    if (on !== null || !inside(x, z, 6)) return;
-    const f = LITTER[k.id];
-    if (f) { const r = k.flat * scale; specks(Math.round((fine ? 34 : 9) * r * r * 0.5), x, z, r * 1.1, r * 1.1, f, fine ? 0.09 : 0.2, 0.85); blob(tint, x, z, r * 0.8, r * 0.8, '70,78,78', 0.4, 0.2); return; }
-    if (!k.fixed || k.dims[1] * scale < 0.15 || k.need * scale < 0.4) return;
-    tint.save();
-    tint.translate(x, z);
-    tint.rotate(-rot);
-    const [w, d] = [(k.dims[0] / 2) * scale, (k.dims[2] / 2) * scale];
-    const out = Math.min(0.5, 0.12 + k.dims[1] * scale * 0.12);
-    [[out, 0.16], [out * 0.55, 0.2], [out * 0.2, 0.24]].forEach(([o, a]) => { tint.fillStyle = `rgba(48,44,44,${a})`; tint.beginPath(); tint.roundRect(-w - o, -d - o, (w + o) * 2, (d + o) * 2, o); tint.fill(); });
-    tint.restore();
-  });
-  return [lay.canvas, tint.canvas];
+  feet();
+  return out;
 }

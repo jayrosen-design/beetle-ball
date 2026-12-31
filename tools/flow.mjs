@@ -1,4 +1,4 @@
-// node flow.mjs [out dir] [phone, levels, desktop or landscape] - uses the page as a person would, on a phone and on a desktop, and checks what happens; exits 1 on a failure. LEVEL=deep takes the level underground.
+// node flow.mjs [out dir] [phone, levels, desktop or landscape] - uses the page as a person would, on a phone and on a desktop, and checks what happens; exits 1 on a failure. LEVEL=deep takes the level underground, LEVEL=safari the third one.
 import { createRequire } from 'node:module';
 import serve from './serve.mjs';
 
@@ -71,7 +71,7 @@ await Promise.all([
     check('the end shows results', await view() === 'over');
     check('results fit', !(await small()).length && !(await cut()).length, [...await small(), ...await cut()].join());
     await shot('over');
-    check('best and finds are kept', await page.evaluate(([s, best]) => { const k = JSON.parse(localStorage.getItem('beetle-ball')); return k[best] >= s * 0.999 && k.found.length > 20; }, [e, level === 'deep' ? 'deepBest' : 'best']));
+    check('best and finds are kept', await page.evaluate((s) => { const k = JSON.parse(localStorage.getItem('beetle-ball')); return k[window.beetleBall.level.best] >= s * 0.999 && k.found.length > 20; }, e));
     await page.tap('#home');
     await page.tap('#book');
     check('collection opens', await view() === 'book' && await page.evaluate(() => document.querySelectorAll('#shelf figure').length === window.beetleBall.items.list.length));
@@ -130,11 +130,12 @@ await Promise.all([ // two pages at a time: drawing in software is slow
   }),
   visit('levels', phone({ width: 320, height: 568 }), async ({ page, view, run, shot, small, cut }) => {
     const now = () => page.evaluate(() => { const g = window.beetleBall; return { id: g.level.id, on: [...document.querySelectorAll('.levels [aria-pressed=true]')].map((b) => b.id).join(), lead: document.getElementById('lead').textContent, y: g.ball.y, goals: g.level.last[0], kept: JSON.parse(localStorage.getItem('beetle-ball') ?? '{}').level }; });
-    const other = level === 'deep' ? 'farm' : 'deep';
+    const other = { farm: 'safari', deep: 'farm', safari: 'deep' }[level]; // from the farm: the third level still has to be fetched
     const a = await now();
     check('the level asked for is on', a.id === level && a.on === level, JSON.stringify(a));
     check('title fits a small phone', !(await small()).length && !(await cut()).length, [...await small(), ...await cut()].join());
     await page.tap(`#${other}`);
+    await page.waitForFunction((id) => window.beetleBall.level.id === id, other, { timeout: 45000 });
     const b = await now();
     await run(0.5);
     await shot('other');

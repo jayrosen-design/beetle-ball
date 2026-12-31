@@ -1,8 +1,7 @@
 // The land as you see it: grass, soil and gravel that stay sharp at every ball size, living grass, and the pond.
 import * as THREE from 'three';
-import { HALF, POND } from './land.js';
+import { HALF } from './land.js';
 import { MIRROR, SURFACE } from './mirror.js';
-import paint from './paint.js';
 import { THROUGH, relief } from './maps.js';
 import { clamp } from './util.js';
 
@@ -57,6 +56,8 @@ uniform sampler2D uTint; uniform sampler2D uTintFine;
 uniform sampler2D uGrass;
 uniform vec4 uBall; // place and radius
 uniform float uTime;
+uniform float uWild; // where the dry grass of the savanna ends: metres from the middle, or 0
+float wild(vec2 p) { return (1.0 - smoothstep(uWild - 1.2, uWild + 1.2, length(p))) * step(1.0, uWild); }
 vec3 painted(sampler2D all, sampler2D fine, vec2 p, vec3 none) {
   float out1 = max(abs(p.x), abs(p.y));
   if (out1 > ${HALF.toFixed(1)}) return none;
@@ -67,8 +68,9 @@ vec3 painted(sampler2D all, sampler2D fine, vec2 p, vec3 none) {
 /** How the grass changes from place to place, over metres and over tens of metres. */
 vec3 meadow(vec2 p, vec3 lay, vec3 tint) {
   float a = cloud(p * 0.09 + 7.0), b = cloud(p * 0.31 + 3.0), c = cloud(p.yx * 1.1);
-  vec3 g = mix(vec3(0.090, 0.150, 0.036), vec3(0.155, 0.205, 0.052), a * 0.75 + b * 0.25);
-  g = mix(g, vec3(0.070, 0.135, 0.052), smoothstep(0.55, 0.85, b) * 0.6);
+  float dry = wild(p);
+  vec3 g = mix(mix(vec3(0.090, 0.150, 0.036), vec3(0.300, 0.190, 0.072), dry), mix(vec3(0.155, 0.205, 0.052), vec3(0.410, 0.262, 0.104), dry), a * 0.75 + b * 0.25);
+  g = mix(g, mix(vec3(0.070, 0.135, 0.052), vec3(0.215, 0.172, 0.062), dry), smoothstep(0.55, 0.85, b) * 0.6);
   g *= 0.82 + 0.3 * c;
   g = mix(g, dot(g, vec3(0.3, 0.6, 0.1)) * vec3(1.75, 1.32, 0.45), lay.b * 0.72);
   return g * tint * tint * 4.0;
@@ -106,11 +108,12 @@ export default class Ground {
     this.pools = []; // still waters: height, and a ball around each
     this.shared = {
       uGrassR: { value: null }, uSoilR: { value: null }, uGravelR: { value: null }, uNoise: { value: null },
-      uLay: { value: null }, uLayFine: { value: null }, uTint: { value: null }, uTintFine: { value: null }, uGrass: { value: grass }, uSoil: { value: soil }, uGravel: { value: gravel }, uBall: { value: new THREE.Vector4() }, uTime: { value: 0 }, uOct: { value: 0 }, uTile: { value: 0 }, uWet: { value: 0 }, uLand: { value: null }, uGrid: { value: null }, uFrom: { value: null }, uLevel: { value: POND.level }, uMid: { value: new THREE.Vector2() },
+      uLay: { value: null }, uLayFine: { value: null }, uTint: { value: null }, uTintFine: { value: null }, uGrass: { value: grass }, uSoil: { value: soil }, uGravel: { value: gravel }, uBall: { value: new THREE.Vector4() }, uTime: { value: 0 }, uOct: { value: 0 }, uTile: { value: 0 }, uWet: { value: 0 }, uLand: { value: null }, uGrid: { value: null }, uFrom: { value: null }, uLevel: { value: 0 }, uWild: { value: 0 }, uMid: { value: new THREE.Vector2() },
     };
     this.look = this.surfaceLook();
     this.wet = this.waterLook();
-    this.shapes = {}; // the land and the water for each side, made once
+    this.shapes = new Map(); // the land and the water of each land, made once
+    this.lawns = {}; // the grass, by the number of grids it has to look its height up in
   }
 
   /** Works out the relief of the pictures; needs the graphics chip. */
@@ -123,12 +126,16 @@ export default class Ground {
 
   // ---- the surface ----
 
-  /** side: 1, or -1 for the mirrored farm. things: everything placed, in the frame of the unmirrored farm. */
-  build(land, side, things, seed, blades) {
-    this.shapes[side] ??= this.shape(land);
-    const { squares, map, water } = this.shapes[side];
-    this.pools = [{ level: POND.level, ball: water.geometry.boundingSphere.clone().translate(water.position), water }];
+  /** side: 1, or -1 for the mirrored land. things: everything placed, in the frame of the unmirrored land. paint: what the ground is made of there. */
+  build(land, side, things, seed, blades, { paint, wild = 0 }) {
+    if (!this.shapes.has(land)) this.shapes.set(land, this.shape(land));
+    const { squares, map, water } = this.shapes.get(land);
+    const level = water.position.y;
+    const ball = water.geometry.boundingSphere.clone().translate(water.position);
+    this.pools = land.ponds ? land.ponds.map(([x, z, r, place]) => ({ level, ball: new THREE.Sphere(new THREE.Vector3(x, level, z), r), water, place })) : [{ level, ball, water }];
     const u = this.shared;
+    u.uLevel.value = level;
+    u.uWild.value = wild;
     [['uLay', 'uTint', HALF * 2], ['uLayFine', 'uTintFine', GARDEN]].forEach(([a, b, span]) => {
       paint(span, 1024, side, things, seed).forEach((canvas, i) => {
         const t = new THREE.CanvasTexture(canvas);
@@ -144,11 +151,12 @@ export default class Ground {
     u.uFrom.value = land.grids.map((g) => new THREE.Vector2(g.nz, g.from));
     this.group.clear();
     this.group.add(...squares, water);
-    if (blades) { this.grass ??= this.lawn(blades, land.grids.length); this.group.add(this.grass); }
+    if (blades) { const n = land.grids.length; this.lawns[n] ??= this.lawn(blades, n); this.grass = this.lawns[n]; this.group.add(this.grass); }
   }
 
   /** Meshes for the land, in squares so that what lies behind the view is not drawn; its heights for the grass; and the water in its hollows. */
   shape(land) {
+    const sea = land.water();
     const squares = [];
     const pool = { at: [], deep: [], index: [] };
     let count = 0;
@@ -186,9 +194,9 @@ export default class Ground {
                 index.push(k, k + nx, k + 1, k + nx, k + nx + 1, k + 1);
                 const hs = [h[k], h[k + 1], h[k + nx], h[k + nx + 1]];
                 box.expandByPoint(new THREE.Vector3(mx - cell / 2, Math.min(...hs), mz - cell / 2)).expandByPoint(new THREE.Vector3(mx + cell / 2, Math.max(...hs), mz + cell / 2));
-                if (Math.min(...hs) < POND.level) {
+                if (Math.min(...hs) < sea) {
                   const n = pool.at.length / 3;
-                  [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(([u, v], c) => { pool.at.push(mx + (u - 0.5) * cell, 0, mz + (v - 0.5) * cell); pool.deep.push(POND.level - hs[c]); });
+                  [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(([u, v], c) => { pool.at.push(mx + (u - 0.5) * cell, 0, mz + (v - 0.5) * cell); pool.deep.push(sea - hs[c]); });
                   pool.index.push(n, n + 2, n + 1, n + 2, n + 3, n + 1);
                 }
               }
@@ -216,7 +224,7 @@ export default class Ground {
     w.setIndex(pool.index);
     w.computeBoundingSphere();
     const water = new THREE.Mesh(w, this.wet);
-    water.position.y = POND.level;
+    water.position.y = sea;
     water.receiveShadow = true;
     return { squares, map, water };
   }
@@ -230,7 +238,18 @@ export default class Ground {
         .replace('#include <common>', `#include <common>\n${HASH}${COMMON}
           uniform sampler2D uSoil; uniform sampler2D uGravel; uniform sampler2D uGrassR; uniform sampler2D uSoilR; uniform sampler2D uGravelR; uniform sampler2D uNoise; uniform float uTile; uniform float uWet; uniform float uLevel;
           varying vec3 vAt; varying vec3 vUp;
-${LOOSE}`)
+${LOOSE}
+/** Paving in rows of warm stones, with a band of another colour every few metres. pixel: its size on the ground. */
+vec3 paving(vec2 p, float pixel, out float stone) {
+  vec2 q = p / vec2(0.46, 0.23);
+  q.x += 0.5 * mod(floor(q.y), 2.0);
+  vec2 id = floor(q), f = (0.5 - abs(q - id - 0.5)) * vec2(0.46, 0.23);
+  float k = hash1(id), band = step(0.8, fract(length(p) / 3.1));
+  stone = mix(smoothstep(0.002, 0.012 + pixel, min(f.x, f.y)), 0.92, smoothstep(0.02, 0.12, pixel));
+  vec3 c = mix(vec3(0.46, 0.33, 0.21), k > 0.72 ? vec3(0.56, 0.45, 0.32) : vec3(0.42, 0.25, 0.15), 0.75 * step(0.4, k) * smoothstep(0.4, 0.08, pixel) + 0.25);
+  c = mix(c, vec3(0.36, 0.105, 0.055), band);
+  return c * (0.86 + 0.28 * hash1(id + 7.0)) * mix(0.42, 1.0, stone);
+}`)
         .replace('#include <map_fragment>', /* glsl */`
           vec3 dx = dFdx(vAt), dy = dFdy(vAt); // taken here, where every pixel passes
           vec3 lay = painted(uLay, uLayFine, vAt.xz, vec3(0.0, 0.0, 0.7));
@@ -243,18 +262,25 @@ ${LOOSE}`)
           vec4 fine = grain(vAt.xz);
           vec3 g = meadow(vAt.xz, lay, tint) * (0.84 + 0.32 * fine.x);
           grass = g * (0.35 + lumT * 5.2) * mix(vec3(1.0), grass / max(lumT, 0.01), 0.25);
-          float kS = 0.0, kG = 0.0, lumS = 0.12;
+          float kS = 0.0, kG = 0.0, kP = 0.0, lumS = 0.12, dry = wild(vAt.xz);
           vec3 c = grass;
           vec3 warm = tint * 2.0;
           if (lay.g > 0.03) {
             vec3 soil = zoomed(uSoil, vAt.xz, dx.xz, dy.xz, 0.3);
             lumS = dot(soil, vec3(0.6));
             kS = smoothstep(0.32, 0.62, lay.g + (lumS - 0.12) * 0.7 + (cloud(vAt.xz * 1.7) - 0.5) * 0.3);
+            soil *= mix(vec3(1.0), vec3(1.65, 1.08, 0.72), dry); // red earth
             c = mix(c, soil * mix(0.72, 1.3, cloud(vAt.xz * 0.6 + 20.0) * 0.6 + fine.x * 0.4) * warm, kS);
           }
           if (lay.r > 0.03) {
             vec3 gravel = zoomed(uGravel, vAt.xz, dx.xz, dy.xz, 0.24);
             kG = smoothstep(0.38, 0.66, lay.r + (dot(gravel, vec3(0.4)) - 0.18) * 0.6 + (cloud(vAt.xz * 2.3 + 9.0) - 0.5) * 0.24);
+            if (uWild > 0.0 && dry < 0.5) {
+              kP = smoothstep(0.42, 0.5, lay.r);
+              kG = kP;
+              float stone;
+              gravel = paving(vAt.xz, length(vec4(dx.xz, dy.xz)), stone);
+            }
             c = mix(c, gravel * mix(0.82, 1.15, cloud(vAt.xz * 0.45)) * warm, kG);
           }
           if (bank > 0.01) {
@@ -262,7 +288,7 @@ ${LOOSE}`)
             vec2 wall = east ? vAt.zy : vAt.xy;
             vec2 wx = east ? dx.zy : dx.xy, wy = east ? dy.zy : dy.xy;
             vec3 rock = zoomed(uGravel, wall, wx, wy, 0.42) * vec3(0.72, 0.62, 0.5);
-            vec3 earth = zoomed(uSoil, wall, wx, wy, 0.42) * vec3(1.35, 1.2, 1.05);
+            vec3 earth = zoomed(uSoil, wall, wx, wy, 0.42) * vec3(1.35, 1.2, 1.05) * mix(vec3(1.0), vec3(1.5, 0.95, 0.62), dry);
             float bed = cloud(vec2(wall.x * 0.7, wall.y * 4.5 + cloud(wall * 1.3) * 2.0)); // in layers
             rock = mix(earth, rock, smoothstep(0.42, 0.6, bed)) * (0.7 + 0.6 * cloud(wall * vec2(2.0, 8.0)));
             rock = mix(rock, g * 0.9, smoothstep(0.62, 0.8, cloud(wall * 1.9 + 31.0)) * 0.7); // moss
@@ -283,7 +309,7 @@ ${LOOSE}`)
               open = r.a; rough = r.b;
             } else {
               vec4 r = kG > 0.5 ? felt(uGravelR, vAt.xz, dx.xz, dy.xz, 0.24) : kS > 0.5 ? felt(uSoilR, vAt.xz, dx.xz, dy.xz, 0.3) : felt(uGrassR, vAt.xz, dx.xz, dy.xz, 0.3);
-              vec2 e = (r.xy * 2.0 - 1.0) * (kG > 0.5 ? 1.25 : kS > 0.5 ? 1.35 : 0.75) + fine.zw * 0.55;
+              vec2 e = (r.xy * 2.0 - 1.0) * (kP > 0.5 ? 0.3 : kG > 0.5 ? 1.25 : kS > 0.5 ? 1.35 : 0.75) + fine.zw * 0.55;
               lean = vec3(e.x, 0.0, e.y);
               open = r.a; rough = r.b;
             }
@@ -329,6 +355,7 @@ ${LOOSE}`)
     g.instanceCount = N * N * 2;
 
     const m = new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide });
+    m.customProgramCacheKey = () => `lawn-${grids}`; // else the lawns of two levels would share one program
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.shared);
       s.vertexShader = s.vertexShader

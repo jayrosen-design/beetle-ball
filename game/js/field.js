@@ -5,8 +5,8 @@ import {
 
 const CELL = 2.5;
 const WHITE = [1, 1, 1];
-const CROSS = new Set(['goat', 'rooster', 'turkey', 'muscovy']); // these go for a ball that is smaller than they are
-const SWAY = { corn_stalk: 0.05, sunflower: 0.05, cattail: 0.06 };
+const CROSS = new Set(['goat', 'rooster', 'turkey', 'muscovy', 'dung_rival', 'warthog', 'ostrich', 'buffalo', 'rhino', 'elephant']); // these go for a ball that is smaller than they are
+const SWAY = { corn_stalk: 0.05, sunflower: 0.05, cattail: 0.06, gold_grass: 0.06, red_grass: 0.05, green_tuft: 0.04, papyrus: 0.05 };
 
 export default class Field {
   constructor(items, land) {
@@ -231,6 +231,7 @@ export default class Field {
     this.suns.forEach((sun) => { const t = sun; if (t.live) { t.rot += dt * 1.3; this.pose(t); } });
 
     this.turn = ((this.turn ?? 0) + 1) % 4;
+    this.peace ??= time + 12; // no animal charges before
     const whole = dt;
     this.movers.forEach((thing, i) => {
       const t = thing;
@@ -248,7 +249,7 @@ export default class Field {
       let heading = t.rot;
       t.calm = Math.max(0, (t.calm ?? 0) - dt);
       t.charge = Math.max(0, (t.charge ?? 0) - dt);
-      if (CROSS.has(t.k.id) && !t.deck && !t.calm && !t.charge && t.need > D * 1.1 && t.need < D * 5 && away < body * 5) { t.charge = 2.2; t.calm = 4; }
+      if (CROSS.has(t.k.id) && !t.deck && !t.calm && !t.charge && t.need > D * 1.1 && t.need < D * 5 && away < body * 5 && time > this.peace) { t.charge = 2.2; t.calm = 4; this.peace = time + 11; } // one at a time, and then none for a while
       if (wary) { // runs, but not fast enough
         heading = Math.atan2(-bx, -bz) + Math.sin(time * 5 + t.phase * 9) * 0.5;
         pace = Math.min(body * 3.2, ball.topSpeed * 0.52);
@@ -327,7 +328,7 @@ export default class Field {
             const near = d * d < (Math.sqrt(bl) + reach * 3) ** 2 && t.need <= ball.grab && t.need > D * 0.4; // only what is worth the way
             const close = near ? clamp(1.4 - Math.hypot(t.x - ball.x, t.z - ball.z) / reach / 1.6, 0, 1) : 0;
             t.glow += (close - t.glow) * 0.12;
-            const g = t.fade < 0.97 ? -t.fade : k.id === 'golden_sun' ? 0.35 + 0.2 * Math.sin(time * 4 + t.x) : // eslint-disable-line no-nested-ternary
+            const g = t.painted ? -2 : t.fade < 0.97 ? -t.fade : k.id === 'golden_sun' ? 0.35 + 0.2 * Math.sin(time * 4 + t.x) : // eslint-disable-line no-nested-ternary
               t.glow * (0.75 + 0.25 * Math.sin(time * 6 + t.phase * 6));
             const far = r < d * (k.foliage ? 0.13 : 0.075) / detail ? 1 : 0;
             const cast = shade > 0 && r > D * 0.05 && Math.hypot(t.x - ball.x, t.z - ball.z) < shade + r * 2.5;

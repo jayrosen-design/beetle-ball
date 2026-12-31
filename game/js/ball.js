@@ -241,7 +241,7 @@ export default class Ball {
     t.glow = 0;
     const R = this.size / 2;
     if (t.k.id === 'golden_sun') t.scale = Math.min(t.scale, this.size * 1.4); // a big one shrinks to fit
-    if (t.gate) t.scale = t.gate / t.k.need; // so does a lid
+    if (t.gate) t.scale = Math.min(t.scale, (t.gate / t.k.need) * (t.painted ? 0.55 : 1)); // so does a lid, and a piece of sky even more, else it hides the ball
     if (!t.spent) this.volume *= 1 + GAIN * (1 - (1 - HEAVY) * clamp(Math.log(this.goalSize / 0.12) / Math.log(3 / 0.12), 0, 1)) * Math.min(1, t.need / this.goalSize) ** FIT;
     this.count += 1;
     this.kinds.set(t.kind, (this.kinds.get(t.kind) ?? 0) + 1);

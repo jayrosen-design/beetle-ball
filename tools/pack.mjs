@@ -1,6 +1,6 @@
 // node pack.mjs <converted models dir>
-// Packs every item into game/data: items.glb.txt (meshopt-compressed streams, as base64 text like beetle.glb.txt, because the page's host does not give .glb files to every visitor), atlas.webp (colour + alpha) and items.json (the list).
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+// Packs every item into game/data: items.glb.txt and, for what only Level 3 has, savanna.glb.txt (meshopt-compressed streams, as base64 text like beetle.glb.txt, because the page's host does not give .glb files to every visitor), atlas.webp (colour + alpha) and items.json (the list).
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
@@ -43,7 +43,7 @@ ids.forEach((id) => {
   const j = json(path.join(low, `${id}.json`));
   const f = read(path.join(low, `${id}.f32`), Float32Array);
   const n = j.vertices;
-  const it = { id, name: about[id].name, n, p: f.subarray(0, n * 3), nrm: f.subarray(n * 3, n * 6), uv: [], c: new Float32Array(n * 3).fill(1), rough: new Float32Array(n).fill(j.rough ?? 0.8), metal: new Float32Array(n), index: read(path.join(low, `${id}.u32`), Uint32Array), tile: new Array(n).fill(`@${id}`) };
+  const it = { id, name: about[id].name, pack: about[id].pack ?? 0, n, p: f.subarray(0, n * 3), nrm: f.subarray(n * 3, n * 6), uv: [], c: new Float32Array(n * 3).fill(1), rough: new Float32Array(n).fill(j.rough ?? 0.8), metal: new Float32Array(n), index: read(path.join(low, `${id}.u32`), Uint32Array), tile: new Array(n).fill(`@${id}`) };
   const uv = f.subarray(n * 6, n * 8);
   if (j.plant) {
     it.foliage = true;
@@ -80,7 +80,8 @@ function moments(id, build, rest, moved) {
   return { frames: Int8Array.from(at.flat(), (v) => Math.round((v / amp) * 127)), amp: +amp.toFixed(6) };
 }
 
-for (const file of ['small', 'garden', 'farm', 'climb', 'nest', 'lost', 'dig', 'relics', 'abyss']) { // eslint-disable-line no-restricted-syntax
+const later = ['savanna', 'camp', 'park', 'rides']; // the second pack
+for (const file of ['small', 'garden', 'farm', 'climb', 'nest', 'lost', 'dig', 'relics', 'abyss', ...later]) { // eslint-disable-line no-restricted-syntax
   const all = (await import(`./props/${file}.mjs`)).default; // eslint-disable-line no-await-in-loop
   Object.entries(all).forEach(([id, [name, build, life]]) => {
     const p = new Prop(id);
@@ -89,7 +90,7 @@ for (const file of ['small', 'garden', 'farm', 'climb', 'nest', 'lost', 'dig', '
     const n = p.p.length / 3;
     const uv = p.uv.map((v, i) => Math.min(1, Math.max(0, i % 2 ? 1 - v : v)));
     items.push({
-      id, name, n, prop: true, p: Float32Array.from(p.p), nrm: Float32Array.from(p.n), uv, c: Float32Array.from(p.c, (v, i) => Math.min(1, v / mean[p.tile[Math.floor(i / 3)]])), rough: Float32Array.from({ length: n }, (_, i) => p.rm[i * 2]), metal: Float32Array.from({ length: n }, (_, i) => p.rm[i * 2 + 1]), index: Uint32Array.from(p.index), tile: p.tile, ...(life ? { ...moments(id, build, p.p, p.moved), ...life } : {}),
+      id, name, pack: later.includes(file) ? 1 : 0, n, prop: true, p: Float32Array.from(p.p), nrm: Float32Array.from(p.n), uv, c: Float32Array.from(p.c, (v, i) => Math.min(1, v / mean[p.tile[Math.floor(i / 3)]])), rough: Float32Array.from({ length: n }, (_, i) => p.rm[i * 2]), metal: Float32Array.from({ length: n }, (_, i) => p.rm[i * 2 + 1]), index: Uint32Array.from(p.index), tile: p.tile, ...(life ? { ...moments(id, build, p.p, p.moved), ...life } : {}),
     });
   });
 }
@@ -163,10 +164,11 @@ function farPlant(item, want) {
 }
 
 // ---- streams ----
-const streams = { pos: [], nrm: [], uv: [], col: [], index: [], anim: [] };
+const packs = ['items', 'savanna'].map((name) => ({ name, streams: { pos: [], nrm: [], uv: [], col: [], index: [], anim: [] }, verts: 0, indices: 0, animated: 0 }));
 const list = [];
-let [verts, indices, animated] = [0, 0, 0];
-items.forEach((it) => {
+items.sort((a, b) => a.pack - b.pack).forEach((it) => {
+  const pack = packs[it.pack];
+  const { streams, verts, indices, animated } = pack;
   const lo = [Infinity, Infinity, Infinity];
   const hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < it.n * 3; i += 1) { lo[i % 3] = Math.min(lo[i % 3], it.p[i]); hi[i % 3] = Math.max(hi[i % 3], it.p[i]); }
@@ -216,30 +218,33 @@ items.forEach((it) => {
     id: it.id, name: it.name, lo: lo.map((v) => +v.toFixed(5)), hi: hi.map((v) => +v.toFixed(5)), reach: +reach.toFixed(6), v: [verts, count], i: [indices, it.index.length], far: [indices + it.index.length, far.length],
   };
   if (it.foliage) e.foliage = true;
-  if (anim) { e.anim = { at: animated, amp: it.amp, beat: +it.beat.toFixed(3) }; e.move = it.move; animated += count * 8; streams.anim.push(anim); }
-  if (!it.prop) e.from = 'floridamon';
+  if (anim) { e.anim = { at: animated, amp: it.amp, beat: +it.beat.toFixed(3) }; e.move = it.move; pack.animated += count * 8; streams.anim.push(anim); }
+  if (it.pack) e.pack = it.pack;
+  if (!it.prop && !it.pack) e.from = 'floridamon';
   list.push(e);
-  verts += count;
-  indices += both.length;
+  pack.verts += count;
+  pack.indices += both.length;
 });
 const own = new Set(['cow', 'calf', 'pig', 'piglet', 'sheep', 'lamb', 'goat', 'dog', 'cat', 'hen', 'rooster', 'chick']);
 list.forEach((e) => { if (own.has(e.id)) delete e.from; });
 
 const join = (a, T) => { const r = new T(a.reduce((s, q) => s + q.length, 0)); let o = 0; a.forEach((q) => { r.set(q, o); o += q.length; }); return r; };
-const raw = { pos: [join(streams.pos, Int16Array), 8], nrm: [join(streams.nrm, Int8Array), 4], uv: [join(streams.uv, Uint16Array), 4], col: [join(streams.col, Uint8Array), 4], anim: [join(streams.anim, Int8Array), 4] };
-const views = {};
-const chunks = [];
-let at = 0;
-const push = (name, enc, count, stride) => { views[name] = { offset: at, length: enc.length, count, stride }; const pad = Buffer.alloc((4 - (enc.length % 4)) % 4); chunks.push(Buffer.from(enc), pad); at += enc.length + pad.length; };
-Object.entries(raw).forEach(([k, [a, stride]]) => { const b = new Uint8Array(a.buffer); push(k, MeshoptEncoder.encodeVertexBuffer(b, b.length / stride, stride), b.length / stride, stride); });
-const ix = join(streams.index, Uint32Array);
-push('index', MeshoptEncoder.encodeIndexBuffer(new Uint8Array(Uint16Array.from(ix).buffer), ix.length, 2), ix.length, 2);
-
-const head = Buffer.from(JSON.stringify({ asset: { version: '2.0', generator: 'beetle-ball pack' }, buffers: [{ byteLength: at }], extras: { views } }));
-const headPad = Buffer.alloc((4 - (head.length % 4)) % 4, 32);
 const u32 = (...v) => Buffer.from(Uint32Array.from(v).buffer);
-const total = 12 + 8 + head.length + headPad.length + 8 + at;
-writeFileSync(path.join(out, 'items.glb.txt'), Buffer.concat([u32(0x46546c67, 2, total), u32(head.length + headPad.length, 0x4e4f534a), head, headPad, u32(at, 0x004e4942), ...chunks]).toString('base64'));
+packs.forEach(({ name, streams, verts }) => {
+  const raw = { pos: [join(streams.pos, Int16Array), 8], nrm: [join(streams.nrm, Int8Array), 4], uv: [join(streams.uv, Uint16Array), 4], col: [join(streams.col, Uint8Array), 4], anim: [join(streams.anim, Int8Array), 4] };
+  const views = {};
+  const chunks = [];
+  let at = 0;
+  const push = (part, enc, count, stride) => { views[part] = { offset: at, length: enc.length, count, stride }; const pad = Buffer.alloc((4 - (enc.length % 4)) % 4); chunks.push(Buffer.from(enc), pad); at += enc.length + pad.length; };
+  Object.entries(raw).forEach(([k, [a, stride]]) => { const b = new Uint8Array(a.buffer); push(k, MeshoptEncoder.encodeVertexBuffer(b, b.length / stride, stride), b.length / stride, stride); });
+  const ix = join(streams.index, Uint32Array);
+  push('index', MeshoptEncoder.encodeIndexBuffer(new Uint8Array(Uint16Array.from(ix).buffer), ix.length, 2), ix.length, 2);
+  const head = Buffer.from(JSON.stringify({ asset: { version: '2.0', generator: 'beetle-ball pack' }, buffers: [{ byteLength: at }], extras: { views } }));
+  const headPad = Buffer.alloc((4 - (head.length % 4)) % 4, 32);
+  const total = 12 + 8 + head.length + headPad.length + 8 + at;
+  writeFileSync(path.join(out, `${name}.glb.txt`), Buffer.concat([u32(0x46546c67, 2, total), u32(head.length + headPad.length, 0x4e4f534a), head, headPad, u32(at, 0x004e4942), ...chunks]).toString('base64'));
+  console.log(`${name}: ${verts} points, ${ix.length / 3} triangles with those for far away, ${(total / 1e6).toFixed(2)} MB`);
+});
 writeFileSync(path.join(out, 'beetle.glb.txt'), readFileSync(new URL('out/beetle.glb', import.meta.url)).toString('base64'));
 writeFileSync(path.join(out, 'items.json'), `[\n${list.map((e) => JSON.stringify(e)).join(',\n')}\n]\n`);
-console.log(`${list.length} items, ${verts} points, ${ix.length / 3} triangles (far ${list.reduce((s, e) => s + e.far[1], 0) / 3}), atlas ${W}x${H}, glb ${(total / 1e6).toFixed(2)} MB`, existsSync(path.join(out, 'atlas.webp')) ? `atlas ${(readFileSync(path.join(out, 'atlas.webp')).length / 1e6).toFixed(2)} MB` : '');
+console.log(`${list.length} items, atlas ${W}x${H}, ${(readFileSync(path.join(out, 'atlas.webp')).length / 1e6).toFixed(2)} MB`);

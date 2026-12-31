@@ -19,7 +19,7 @@ export default class Player {
     this.side = Math.max(1, ball.size);
     this.squares = new Map();
     field.things.forEach((t) => {
-      if (!t.live || t.need <= ball.grab || t.k.move || (!t.k.fixed && !t.plug && t.need < ball.size * 1.7)) return;
+      if (!t.live || t.need <= ball.grab || (t.k.move && t.need < ball.size * 3) || (!t.k.fixed && !t.plug && t.need < ball.size * 1.7)) return;
       const r = t.r + ball.size * 0.5;
       for (let i = Math.floor((t.x - r) / this.side); i <= Math.floor((t.x + r) / this.side); i += 1) {
         for (let j = Math.floor((t.z - r) / this.side); j <= Math.floor((t.z + r) / this.side); j += 1) {

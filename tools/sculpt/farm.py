@@ -6,7 +6,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from kit import *  # noqa: E402,F403
 
-which = sys.argv.pop(1)
 SIN = lambda x: np.sin(2 * np.pi * x)  # noqa: E731
 
 
@@ -18,8 +17,9 @@ def fur(c, a_, b_, scale=60, amount=.16):
 
 
 def quad(name, trunk, neck, head, fore, hind, leg_w, paint, ears, tail, extras=None, eye=None, tris=5000, res=230, displace=None, k=.06,
-         stride=24, seconds=1.1, muzzle=None, nod=5, power=2.1):
-    """trunk, neck, head: Loft rows. fore, hind: (x, top y, joint y, z) with feet at y=0. leg_w: (top, joint, foot) half widths."""
+         stride=24, seconds=1.1, muzzle=None, nod=5, power=2.1, also=None):
+    """trunk, neck, head: Loft rows. fore, hind: (x, top y, joint y, z) with feet at y=0. leg_w: (top, joint, foot) half widths.
+    ears: numbers, or a function that makes them. also(t, p): more movement for both clips."""
     a = Animal(name, tex=1024)
     a.bone('body', 'root', (0, trunk[len(trunk) // 2][1], 0))
     a.bone('neck', 'body', neck[0][:3])
@@ -53,8 +53,10 @@ def quad(name, trunk, neck, head, fore, hind, leg_w, paint, ears, tail, extras=N
         for q, L in both():
             p, _ = s.snap((q * x, y, z), -r * .25)
             a.eye(p, r, (q * .86, .12, .5), iris=iris, pupil='round', pupil_size=.72, rim='#17100c')
-    (ex, ey, ez), elen, ewid, droop, epaint = ears
-    for q, L in both():
+    if callable(ears):
+        ears(a)
+    for q, L in both() if not callable(ears) else ():
+        (ex, ey, ez), elen, ewid, droop, epaint = ears
         b = a.bone(f'ear{L}', 'head', (q * ex, ey, ez))
         u, v = np.linspace(0, 1, 8), np.linspace(-1, 1, 6)
         w = np.interp(u, [0, .25, .6, .88, 1], [.45, 1, .9, .45, .05])[:, None] * ewid
@@ -71,6 +73,8 @@ def quad(name, trunk, neck, head, fore, hind, leg_w, paint, ears, tail, extras=N
         p.rot('tail0', z=14 * SIN(2 * t))
         for q, L in both():
             p.rot(f'ear{L}', y=q * 8 * SIN(3 * t + q))
+        if also:
+            also(t, p)
 
     def move(t, p):
         p.move('body', y=.012 * trunk[0][1] * SIN(2 * t))
@@ -82,6 +86,8 @@ def quad(name, trunk, neck, head, fore, hind, leg_w, paint, ears, tail, extras=N
             ph = t + {('hind', 1): 0, ('fore', 1): .25, ('hind', -1): .5, ('fore', -1): .75}[(kind, q)]
             p.rot(b0, x=-stride * SIN(ph))
             p.rot(b1, x=(stride * 1.5) * max(0, np.cos(2 * np.pi * ph)) ** 1.2 * (1 if kind == 'hind' else 1.1))
+        if also:
+            also(t, p)
     a.animate(idle, seconds=4, fps=10)
     a.clip('move', move, seconds=seconds, fps=20, speed=.5)
     a.save()
@@ -381,4 +387,5 @@ MAKE = {
     'rooster': lambda: bird('rooster', 1.25, lambda P, i: mix(mix('#c5471b', '#e8a02e', smoothstep(.25, .36, P[:, 1])), '#153f3a', smoothstep(.20, .14, P[:, 1])), '#7a2814', '#0f6b5c', comb=1.5, sickle=True),
     'chick': lambda: bird('chick', .30, None, None, None, chick=True),
 }
-MAKE[which]()
+if __name__ == '__main__':
+    MAKE[sys.argv.pop(1)]()

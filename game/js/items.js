@@ -2,9 +2,11 @@
 import * as THREE from 'three';
 import { MeshoptDecoder } from '../vendor/addons/libs/meshopt_decoder.module.js';
 import { THROUGH, TILT, relief } from './maps.js';
+import { SKY, skyLook } from './sky.js';
 
 const ANIM_WIDTH = 2048;
 const WIDE = 24;
+const PACKS = [['data/items.glb.txt', 10.05e6], ['data/savanna.glb.txt', 5.95e6]]; // the second one only when a level needs it
 
 /** Reads a file and reports how much of it has arrived. */
 async function fetchBytes(url, size, progress) {
@@ -109,6 +111,7 @@ uniform sampler2D uRelief;
 uniform sampler2D uNoise;
 uniform float uGrain; // 0: leave the finer surface out
 uniform float uWidth; // of the ball
+uniform float uPaint; // 0: nobody notices that the sky is painted
 ${TILT}`;
 
 function look(material, shared, leaf) {
@@ -130,7 +133,7 @@ function look(material, shared, leaf) {
           vPaint.rgb += aPaint.rgb * aPaint.rgb * uLamp.rgb * min(vec3(1.0), aB.rgb * 2.0) * 0.8 / (1.0 + away * away / (uLamp.w * uLamp.w));
         }`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n${FRAGMENT_HEAD}`)
+      .replace('#include <common>', `#include <common>\n${FRAGMENT_HEAD}${leaf ? '' : SKY}`)
       .replace('#include <map_fragment>', /* glsl */`
         if (vMore.y < 0.0) {
           float d = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
@@ -166,6 +169,8 @@ function look(material, shared, leaf) {
           vec3 own = vPaint.rgb * tex.rgb;
           totalEmissiveRadiance += max(-vMore.x, 0.0) * own * mix(1.5, 2.2, smoothstep(0.75, 0.3, dot(own, vec3(0.33)))); // pale spots glow less, or they turn white
         }`)
+      .replace('#include <fog_fragment>', `#include <fog_fragment>${leaf ? '' : `
+        if (vMore.y < -1.5 && uPaint < 1.0) gl_FragColor.rgb = mix(skyAt(normalize((vec4(-vViewPosition, 0.0) * viewMatrix).xyz), 0.0), gl_FragColor.rgb, uPaint);`}`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${THROUGH}`)
       .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= felt.a; reflectedLight.indirectSpecular *= felt.a; reflectedLight.directDiffuse *= mix(0.78, 1.0, felt.a);');
   };
@@ -260,8 +265,8 @@ export default class Items {
   static async load(progress = () => {}) {
     const [list, glb, atlas] = await Promise.all([
       fetch('data/items.json').then((r) => r.json()),
-      fetchModel('data/items.glb.txt', 5.7e6, (n) => progress('items', n)),
-      fetchBytes('data/atlas.webp', 1.2e6, (n) => progress('atlas', n)),
+      fetchModel(...PACKS[0], (n) => progress('items', n)),
+      fetchBytes('data/atlas.webp', 1.45e6, (n) => progress('atlas', n)),
     ]);
     const bitmap = await createImageBitmap(new Blob([atlas], { type: 'image/webp' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
     return new Items(list, await unpack(glb), bitmap);
@@ -279,13 +284,25 @@ export default class Items {
     atlas.needsUpdate = true;
     this.atlas = atlas;
 
+    this.uniforms = { uAtlas: { value: atlas }, uLamp: { value: new THREE.Vector4() }, uBall: { value: new THREE.Vector4() }, uRelief: { value: null }, uNoise: { value: null }, uGrain: { value: 1 }, uWidth: { value: 1 }, uPaint: { value: 1 } };
+    this.sky = skyLook(); // one kind of thing is painted to look like it
+    Object.assign(this.uniforms, this.sky);
+    this.packs = [];
+    this.add(0, data);
+    this.batches = list.map(() => [null, null]);
+    this.used = [];
+  }
+
+  /** Makes one of the packs ready to draw. */
+  add(n, data) {
     // the colour each kind leaves in the air when it breaks loose
-    list.forEach((e) => {
+    const kinds = this.list.filter((e) => (e.pack ?? 0) === n);
+    kinds.forEach((e) => {
       const sum = [0, 0, 0];
       const step = Math.max(1, Math.floor(e.v[1] / 40));
-      let n = 0;
-      for (let i = e.v[0]; i < e.v[0] + e.v[1]; i += step) { for (let c = 0; c < 3; c += 1) sum[c] += (data.col[i * 4 + c] / 255) ** 2; n += 1; }
-      e.tone = sum.map((v) => (v / n) * 0.8); // eslint-disable-line no-param-reassign
+      let some = 0;
+      for (let i = e.v[0]; i < e.v[0] + e.v[1]; i += step) { for (let c = 0; c < 3; c += 1) sum[c] += (data.col[i * 4 + c] / 255) ** 2; some += 1; }
+      e.tone = sum.map((v) => (v / some) * 0.8); // eslint-disable-line no-param-reassign
     });
 
     const points = data.anim.length / 4;
@@ -295,24 +312,31 @@ export default class Items {
     anim.needsUpdate = true;
 
     const index = new Uint32Array(data.index.length);
-    list.forEach((e) => {
+    kinds.forEach((e) => {
       const end = e.far[0] + e.far[1];
       for (let i = e.i[0]; i < end; i += 1) index[i] = data.index[i] + e.v[0];
     });
     const nrm = new THREE.BufferAttribute(data.nrm, 4, true);
-    this.shared = {
+    const shared = {
       attributes: {
         position: new THREE.BufferAttribute(data.pos, 4, true), normal: nrm, aN4: nrm, aUv: new THREE.BufferAttribute(data.uv, 2, true), aPaint: new THREE.BufferAttribute(data.col, 4, true),
       },
       index: new THREE.BufferAttribute(index, 1),
     };
-    this.uniforms = { uAtlas: { value: atlas }, uAnim: { value: anim }, uLamp: { value: new THREE.Vector4() }, uBall: { value: new THREE.Vector4() }, uRelief: { value: null }, uNoise: { value: null }, uGrain: { value: 1 }, uWidth: { value: 1 } };
-    this.solid = look(new THREE.MeshStandardMaterial(), this.uniforms, false);
-    this.leaf = look(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, alphaTest: 0.4 }), this.uniforms, true);
-    this.solidDepth = depthLook(this.uniforms, false);
-    this.leafDepth = depthLook(this.uniforms, true);
-    this.batches = list.map(() => [null, null]);
-    this.used = [];
+    const uniforms = { ...this.uniforms, uAnim: { value: anim } };
+    this.packs[n] = {
+      shared,
+      solid: look(new THREE.MeshStandardMaterial(), uniforms, false),
+      leaf: look(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, alphaTest: 0.4 }), uniforms, true),
+      solidDepth: depthLook(uniforms, false),
+      leafDepth: depthLook(uniforms, true),
+    };
+  }
+
+  /** Fetches the pack a level needs, once. */
+  async more(n, progress = () => {}) {
+    if (this.packs[n]) return;
+    this.add(n, await unpack(await fetchModel(...PACKS[n], (got) => progress(got / PACKS[n][1]))));
   }
 
   /** Works out the relief of the atlas, and keeps small copies of both from mixing neighbouring pictures. share: size of the relief against the atlas. */
@@ -339,7 +363,8 @@ export default class Items {
     const pair = this.batches[kind];
     if (!pair[far]) {
       const e = this.list[kind];
-      const b = new Batch(this.shared, far ? e.far : e.i, e.foliage ? this.leaf : this.solid, e.foliage ? this.leafDepth : this.solidDepth, 8);
+      const pack = this.packs[e.pack ?? 0];
+      const b = new Batch(pack.shared, far ? e.far : e.i, e.foliage ? pack.leaf : pack.solid, e.foliage ? pack.leafDepth : pack.solidDepth, 8);
       b.mesh.name = e.id;
       pair[far] = b;
       this.group.add(b.mesh);

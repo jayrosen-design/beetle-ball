@@ -6,7 +6,7 @@ import Beetle from './beetle.js';
 import describe, { WISHES } from './catalog.js';
 import Cave, { MOTES } from './cave.js';
 import {
-  HEART, PLACES, SHAFTS, arrival, level as depthOf,
+  HEART, PLACES, SHAFTS, level as depthOf,
 } from './deep.js';
 import Field from './field.js';
 import Ground, { picture } from './ground.js';
@@ -17,6 +17,7 @@ import { sideOf } from './level.js';
 import LEVELS from './levels.js';
 import { noise, softenShadows } from './maps.js';
 import Mirror from './mirror.js';
+import { PaintedSky, Ride } from './moving.js';
 import steer from './pilot.js';
 import Sky from './sky.js';
 import Sound from './sound.js';
@@ -35,7 +36,7 @@ const touch = window.matchMedia('(pointer: coarse)').matches;
 const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const small = touch || Math.min(window.innerWidth, window.innerHeight) < 500;
 
-const saved = { best: 0, deepBest: 0, level: 'farm', found: [], sound: true, runs: 0 };
+const saved = { best: 0, deepBest: 0, safariBest: 0, level: 'farm', found: [], sound: true, runs: 0 };
 try { Object.assign(saved, JSON.parse(localStorage.getItem(STORE))); } catch { /* nothing kept yet, or not allowed */ }
 const keep = () => { try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch { /* this visit only */ } };
 
@@ -44,7 +45,7 @@ class Game {
     this.items = items;
     this.ground = ground;
     this.cave = new Cave(ground, rock);
-    this.level = LEVELS[query.get('level')] ?? LEVELS[saved.level] ?? LEVELS.farm;
+    this.level = first();
     this.beetle = beetle;
     this.ui = ui;
     this.sound = new Sound(saved.sound);
@@ -59,7 +60,7 @@ class Game {
     renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(48, 1, 0.01, 400);
-    this.sky = new Sky(renderer, this.scene, small ? 1024 : 2048);
+    this.sky = new Sky(renderer, this.scene, items.sky, small ? 1024 : 2048);
     this.suns = new Suns();
     this.air = new Air(small ? 180 : 400);
     this.scene.add(items.group, ground.group, this.cave.group, beetle.holder, this.suns.mesh, this.air.group);
@@ -120,10 +121,14 @@ class Game {
     if (this.ball) { this.scene.remove(this.ball.mesh); this.ball.mesh.geometry.dispose(); this.ball.mesh.material.dispose(); }
     this.ball = new Ball(this.field, land, this.ground.soil);
     this.ball.reset(p.start);
-    this.place = 0; // underground: how many places down
+    this.rides = (p.rides ?? []).map((r) => new Ride(this.field, r));
+    this.painted = p.wall ? new PaintedSky(this.field, p.wall.map((n) => this.field.things[n])) : null;
+    this.reveal = 0; // how much of the light behind the painted sky has come in
+    this.place = 0; // underground: how many places down. On the savanna: 1 once the sky is open
     this.lids = this.field.things.filter((t) => t.gate);
-    const at = Number(query.get('at')) || (level.deep && mode === 'title' ? 2 + (seed % 5) : 0);
-    if (level.deep && at > 0) this.drop(Math.min(6, at), side);
+    const at = level.arrive ? Number(query.get('at')) || (mode === 'title' ? level.title(seed) : 0) : 0;
+    if (at > 0) this.drop(level.arrive(at, side));
+    if (this.painted) this.field.depths = [0, this.place];
     this.scene.add(this.ball.mesh);
     this.suns.begin(this.field.things, p.climbs);
     this.moods = level.moods(query.has('mood') ? Number(query.get('mood')) : seed);
@@ -134,7 +139,7 @@ class Game {
       this.field.light = (x, z, out) => this.cave.light(x, z, out);
     } else {
       const things = this.field.things.map((t) => ({ k: t.k, x: t.x * side, z: t.z, rot: t.rot * side, scale: t.scale, on: t.on }));
-      this.ground.build(land, side, things, seed, small ? 64 : 92);
+      this.ground.build(land, side, things, seed, small ? 64 : 92, level);
       this.brighten([1, 1, 1]);
       this.items.uniforms.uLamp.value.setScalar(0);
     }
@@ -159,17 +164,22 @@ class Game {
     this.follow(1, true);
   }
 
-  /** Starts further down, below one of the shafts: for the title, and for testing with ?at=1 to 6. */
-  drop(place, side) {
+  /** Starts further along. */
+  drop({ place, x, z, size, face }) {
     const { ball } = this;
-    const { x, z, size, face } = arrival(place, side);
     Object.assign(ball, { x, z, size, volume: size ** 3, y: this.field.floor(x, z) + size / 2 });
     Object.assign(this, { place, face });
+    if (this.painted && place) { this.field.remove(this.painted.panels[0]); for (let i = 0; i < 80; i += 1) this.painted.update(0.1); this.reveal = 1; }
   }
 
-  /** Another level, seen behind the title. */
-  choose(id) {
-    if (this.level.id === id) return;
+  /** Another level, seen behind the title. Its models may have to be fetched first. */
+  async choose(id) {
+    if (this.level.id === id || this.fetching) return;
+    this.fetching = true;
+    const button = document.getElementById(id);
+    try {
+      await this.items.more(LEVELS[id].pack ?? 0, (share) => button.style.setProperty('--got', `${Math.round(share * 100)}%`));
+    } catch { return; } finally { this.fetching = false; button.style.removeProperty('--got'); }
     this.level = LEVELS[id];
     saved.level = id;
     keep();
@@ -258,7 +268,7 @@ class Game {
     if (this.wishWait > 0 || this.left < 25) return;
     const near = new Map();
     this.field.things.forEach((t) => {
-      if (!t.live || !WISHES.has(t.k.id) || t.need > ball.size * 1.15 || t.need < ball.size * 0.4 || Math.hypot(t.x - ball.x, t.z - ball.z) > ball.size * 45 + 2 || (this.level.deep && t.place !== this.place)) return;
+      if (!t.live || !WISHES.has(t.k.id) || t.need > ball.size * 1.15 || t.need < ball.size * 0.4 || Math.hypot(t.x - ball.x, t.z - ball.z) > ball.size * 45 + 2 || (this.level.deep ? t.place !== this.place : (t.place ?? 0) > this.place)) return;
       near.set(t.kind, (near.get(t.kind) ?? 0) + 1);
     });
     const choice = [...near].filter(([, n]) => n >= 4);
@@ -312,7 +322,7 @@ class Game {
   }
 
   /** Colour of the dust here. */
-  soil() { return this.level.deep ? [0.5, 0.38, 0.27] : [0.62, 0.5, 0.34]; }
+  soil() { return this.level.deep ? [0.5, 0.38, 0.27] : Math.hypot(this.ball.x, this.ball.z) < (this.level.wild ?? 0) ? [0.72, 0.43, 0.25] : [0.62, 0.5, 0.34]; } // eslint-disable-line no-nested-ternary
 
   wishDirection(dt) {
     if (this.auto) return this.auto(this, dt);
@@ -356,6 +366,20 @@ class Game {
     if (this.mode !== 'title') ui.depth(-foot);
   }
 
+  /** On the savanna: the sky comes down once a piece of it has been taken, and the park behind it comes into view. */
+  unveil(dt) {
+    this.painted.update(dt);
+    if (this.painted.open && !this.place) {
+      this.place = 1;
+      this.field.depths = [0, 1];
+      this.hush = this.clock + 4;
+      if (this.mode !== 'title') { this.ui.cheer(this.level.opened); this.sound.chime([55, 62, 67, 74, 79, 86], 0.13, 0.16); this.beetle.cheer(2); this.shake = 1; }
+    }
+    if (!this.place) return;
+    this.reveal = Math.min(1, this.reveal + dt / 5);
+    this.rides.forEach((r) => r.update(dt));
+  }
+
   coach(dt) {
     if (this.hintOff > 0) { this.hintOff -= dt; if (this.hintOff <= 0) this.ui.hint(null); return; }
     if (this.stage === 0 && this.moved > 0.8) { this.stage = 1; this.hintOff = 0.01; } else if (this.stage === 1 && this.moved > 2.5 && saved.runs < 3) { this.stage = 2; this.ui.hint('Smaller things stick. Bigger things wait.'); this.hintOff = 3.4; } else if (this.stage === 2 && this.moved > 16) { this.stage = 3; this.ui.hint(touch ? 'Tap the arrows to dash' : 'Space to dash'); this.hintOff = 3; }
@@ -386,6 +410,7 @@ class Game {
     }
     field.update(dt, this.time, ball);
     if (this.level.deep) this.sink();
+    if (this.painted) this.unveil(dt);
     this.air.time = this.time;
     this.events();
     this.air.roll(ball, dt, this.soil());
@@ -453,15 +478,21 @@ class Game {
       u.uLamp.value.copy(this.cave.shared.uLamp.value);
       u.uBall.value.copy(this.cave.shared.uBall.value);
       this.brighten(this.cave.light(ball.x, ball.z, [1, 1, 1]).map((v, i) => v + u.uLamp.value.getComponent(i) * 0.7));
-    } else this.ground.update(this.time, ball, camera, this.moods[0].wet ?? 0, this.yaw);
+    } else {
+      this.ground.update(this.time, ball, camera, this.moods[0].wet ?? 0, this.yaw);
+      if (this.painted) {
+        this.sky.sink(smooth(0, 1, this.reveal));
+        items.uniforms.uPaint.value = this.place ? 1 : this.mode === 'title' ? 0 : smooth(0.2, 1, ball.size); // eslint-disable-line no-nested-ternary
+      }
+    }
     this.suns.update(this.time, ball.size, this.field);
     this.sky.update(this.time, ball, camera);
     this.items.uniforms.uWidth.value = ball.size;
     const { deep } = this.level;
     const pixels = (this.renderer.domElement.height / 2) * camera.projectionMatrix.elements[5];
-    this.air.update(this.time, ball, camera, pixels, deep ? MOTES[Math.min(6, Math.round(this.depth))] : DRIFTS[this.moods[0].id], this.sky.sun.color.toArray().map((v, i) => v * ball.lit[i] * (deep ? 0.8 : 1.15)));
+    this.air.update(this.time, ball, camera, pixels, deep ? MOTES[Math.min(6, Math.round(this.depth))] : DRIFTS[this.moods[this.painted ? this.place : 0].id], this.sky.sun.color.toArray().map((v, i) => v * ball.lit[i] * (deep ? 0.8 : 1.15)));
     this.reflect();
-    this.lens.grade(...this.sky.graded(this.level.deep ? this.depth : 0));
+    this.lens.grade(...this.sky.graded(this.level.deep ? this.depth : this.reveal));
     this.lens.shoot(this.scene, camera, { ball, beetle: this.beetle.holder.position, sun: this.sky.sun, time: this.time, dt, still: calm });
   }
 
@@ -470,7 +501,7 @@ class Game {
     const { camera, frustum, mirror, ball, lens } = this;
     const { pools } = this.level.deep ? this.cave : this.ground;
     const far = (p) => Math.max(0, p.ball.center.distanceTo(camera.position) - p.ball.radius);
-    const [pool] = lens.rich ? pools.filter((p) => p.level > -100 && frustum.intersectsSphere(p.ball) && far(p) < ball.size * 40 + 5 && (!this.level.deep || Math.abs(p.level + ball.size / 2 - ball.y) < 12)).sort((a, b) => far(a) - far(b)) : [];
+    const [pool] = lens.rich ? pools.filter((p) => p.level > -100 && (p.place ?? 0) <= this.place && frustum.intersectsSphere(p.ball) && far(p) < ball.size * 40 + 5 && (!this.level.deep || Math.abs(p.level + ball.size / 2 - ball.y) < 12)).sort((a, b) => far(a) - far(b)) : [];
     if (!pool) { mirror.off(); return; }
     mirror.shoot(this.scene, camera, pool.level, [...pools.map((p) => p.water), this.suns.mesh, this.air.group, this.cave.halos, ...(this.ground.grass ? [this.ground.grass] : [])], small ? 2 : 1);
   }
@@ -511,12 +542,16 @@ class Game {
   }
 }
 
+/** The level to begin with. */
+const first = () => LEVELS[query.get('level')] ?? LEVELS[saved.level] ?? LEVELS.farm;
+
 async function main() {
-  const got = { items: 0, atlas: 0 };
+  const got = { items: 0, atlas: 0, more: 0 };
+  const all = first().pack ? 17.3e6 : 11.35e6;
   const probe = document.createElement('canvas').getContext('webgl2');
   if (!probe) throw new Error('This browser has no WebGL 2, which the game needs.');
   probe.getExtension('WEBGL_lose_context')?.loseContext();
-  const show = (text) => { document.getElementById('bar').style.height = `${Math.round(Math.min(1, (got.items + got.atlas) / 11.05e6) * 100)}%`; if (text) document.getElementById('loadText').textContent = text; };
+  const show = (text) => { document.getElementById('bar').style.height = `${Math.round(Math.min(1, (got.items + got.atlas + got.more) / all) * 100)}%`; if (text) document.getElementById('loadText').textContent = text; };
   const [items, ground, rock, beetle] = await Promise.all([
     Items.load((k, n) => { got[k] = n; show(); }),
     Ground.load(),
@@ -524,6 +559,7 @@ async function main() {
     Beetle.load(),
     document.fonts.load('40px Bagel'),
   ]);
+  await items.more(first().pack ?? 0, (share) => { got.more = share * 5.95e6; show(); });
   describe(items.list);
   const ui = new Ui(items.list);
   show('Growing the garden');
@@ -533,7 +569,7 @@ async function main() {
 
   ui.on('play', () => game.play('play'));
   ui.on('free', () => game.play('free'));
-  ['farm', 'deep'].forEach((id) => { ui.on(id, () => game.choose(id)); ui.icon(document.querySelector(`#${id} .icon`), ui.byId[{ farm: 'barn', deep: 'queen_ant' }[id]]); });
+  Object.values(LEVELS).forEach(({ id, sign }) => { ui.on(id, () => game.choose(id)); ui.icon(document.querySelector(`#${id} .icon`), ui.byId[sign]); });
   ui.on('again', () => game.play('play'));
   ui.on('restart', () => { const { mode } = game; game.pause(false); game.play(mode); });
   ui.on('home', () => game.menu());

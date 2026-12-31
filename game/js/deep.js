@@ -340,9 +340,10 @@ export class Deep extends Heights {
 }
 
 /** Where one stands after falling into a place, 1 to 6, with the ball that has just been big enough for it. */
-export function arrival(place, side) {
+export function arrival(at, side) {
+  const place = Math.min(6, at);
   const s = SHAFTS[place - 1];
-  return { x: (s.end[0] + s.way[0] * s.r * 2.5) * side, z: s.end[1] + s.way[1] * s.r * 2.5, size: s.open * 1.12, face: atan2(s.way[0] * side, s.way[1]) };
+  return { place, x: (s.end[0] + s.way[0] * s.r * 2.5) * side, z: s.end[1] + s.way[1] * s.r * 2.5, size: s.open * 1.12, face: atan2(s.way[0] * side, s.way[1]) };
 }
 
 /** How far down a height is, as a number whose whole part is the place: 2.5 is halfway down the shaft from the third place to the fourth. */
